@@ -1,4 +1,39 @@
-# Leader Key — Wiggly Sheets fork
+<div align="center">
+
+  <img src="Leader%20Key/Assets.xcassets/AppIcon.appiconset/icon_256px-128pt@2x.png" width="128" alt="Leader Key icon" />
+
+  <h1>Leader Key</h1>
+
+  <p><strong>Run any action with a short key sequence.</strong></p>
+
+  <p>
+    Press your leader key, then a few letters, and the shortcut runs.<br />
+    A Wiggly Sheets fork with a hyper-key glyph, clipboard and snippet actions,
+    named deep links and cheatsheet search.
+  </p>
+
+  <p>
+    <a href="https://github.com/wiggly-sheets/LeaderKey/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/wiggly-sheets/LeaderKey/ci.yml?branch=main&label=build" alt="Build status" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/wiggly-sheets/LeaderKey?color=blue" alt="License" /></a>
+    <a href="https://github.com/wiggly-sheets/LeaderKey/releases/latest"><img src="https://img.shields.io/github/v/release/wiggly-sheets/LeaderKey?label=latest&color=red" alt="Latest release" /></a>
+    <a href="https://github.com/wiggly-sheets/LeaderKey/releases"><img src="https://img.shields.io/github/downloads/wiggly-sheets/LeaderKey/total?label=downloads&color=orange" alt="Downloads" /></a>
+  </p>
+
+  <p>
+    <a href="https://github.com/wiggly-sheets/LeaderKey/releases/latest"><strong>Download</strong></a>
+    &nbsp;·&nbsp;
+    <a href="#install">Install guide</a>
+    &nbsp;·&nbsp;
+    <a href="#build-from-source">Build from source</a>
+    &nbsp;·&nbsp;
+    <a href="#faq">FAQ</a>
+  </p>
+
+</div>
+
+---
+
+## About this fork
 
 This is an independent fork of [Leader Key](https://github.com/mikker/LeaderKey), maintained at
 [wiggly-sheets/LeaderKey](https://github.com/wiggly-sheets/LeaderKey).
@@ -85,6 +120,12 @@ Requires macOS 14.4 or later and Xcode. Local builds do not use the upstream sig
 
 Configuration lives at `~/Library/Application Support/Leader Key/config.json` unless you choose
 another directory in Settings.
+
+## Updating
+
+With Homebrew, `brew upgrade --cask leader-key` installs the latest release and leaves your
+configuration untouched. Manual installs are a swap: download the new disk image, drag Leader Key
+to Applications and choose **Replace** when asked.
 
 ## Tests
 
