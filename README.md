@@ -47,7 +47,7 @@ contact the original update feed.
 
 ## Fork additions
 
-- **Hyper key as ✦** — enable **Settings > General > Show hyper key as ✦** to display every
+- **Hyper key as ✦** — enable **Settings > General > Show hyper key as ✦** to display a
   Control-Option-Shift-Command shortcut as `✦ + key` in the shortcut recorders. Turn it off to show
   the normal modifier glyphs.
 - **Clipboard placeholder in commands** — use `{{clipboard}}` in a command action to insert the
@@ -55,7 +55,7 @@ contact the original update feed.
   left alone. Very large clipboards are rejected with an alert.
 - **Named action deep links** — run an action by its exact label:
   `leaderkey://run?name=Reply%20with%20thanks`. Requires **Allow URL scheme automation** in
-  Settings > Advanced. Missing or duplicate labels do nothing.
+  Settings > Advanced (off by default). Missing or duplicate labels do nothing.
 - **Text snippet action** — add an action with `"type": "text"` and `"value": "your text"` to type
   a fixed string into the frontmost app. This needs Accessibility permission. Secure input blocks
   insertion, and sticky mode skips insertion so the window remains open.
@@ -65,8 +65,10 @@ contact the original update feed.
 - **Fuzzy cheatsheet search** — when an exact match is not enough, results are ranked with fuzzy
   matching. Exact and substring matches stay first, and matched characters in the item name are
   highlighted.
-- **Liquid Glass tint** — on macOS 26 and later, choose any tint color with the native color
-  picker in Settings > General.
+- **Liquid Glass material and tint** — on macOS 26 and later, choose a Liquid Glass material
+  and any tint color with the native color picker in Settings > General. Applies to Mystery Box,
+  Breadcrumbs, Mini, Cheater (via the cheatsheet) and the cheatsheet; For The Horde
+  intentionally does not use it.
 - **Updates disabled** — this fork does not check the original appcast and has no automatic update
   feed yet. See [docs/sparkle-updates.md](docs/sparkle-updates.md).
 
@@ -119,7 +121,7 @@ Requires macOS 14.4 or later and Xcode. Local builds do not use the upstream sig
 - Add shortcuts in the **Config** settings.
 
 Configuration lives at `~/Library/Application Support/Leader Key/config.json` unless you choose
-another directory in Settings.
+another directory in Settings > Advanced > Config directory.
 
 ## Updating
 
@@ -197,7 +199,8 @@ open "leaderkey://about"
 ### Navigation
 
 ```sh
-# Navigate through keys and execute actions
+# Navigate through keys and execute actions. Executing requires "Allow URL scheme automation"
+# in Settings > Advanced (off by default); preview mode below does not need it.
 open "leaderkey://navigate?keys=a,b,c"
 
 # Navigate without executing (preview mode)
