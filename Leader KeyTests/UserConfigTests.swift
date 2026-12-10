@@ -5,6 +5,8 @@ import XCTest
 
 class TestAlertManager: AlertHandler {
   var shownAlerts: [(style: NSAlert.Style, message: String)] = []
+  // Responses returned in order by the button alert; defaults to Overwrite.
+  var queuedResponses: [NSApplication.ModalResponse] = []
 
   func showAlert(style: NSAlert.Style, message: String) {
     shownAlerts.append((style: style, message: message))
@@ -14,11 +16,12 @@ class TestAlertManager: AlertHandler {
     style: NSAlert.Style, message: String, informativeText: String, buttons: [String]
   ) -> NSApplication.ModalResponse {
     shownAlerts.append((style: style, message: message))
-    return .alertFirstButtonReturn
+    return queuedResponses.isEmpty ? .alertFirstButtonReturn : queuedResponses.removeFirst()
   }
 
   func reset() {
     shownAlerts = []
+    queuedResponses = []
   }
 }
 
@@ -155,7 +158,7 @@ final class UserConfigTests: XCTestCase {
     XCTAssertTrue(FileManager.default.fileExists(atPath: subject.path))
 
     let encoder = JSONEncoder()
-    encoder.outputFormatting = [.sortedKeys]
+    encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes, .sortedKeys]
     XCTAssertEqual(try encoder.encode(subject.root), try encoder.encode(expectedRoot))
     XCTAssertEqual(testAlertManager.shownAlerts.count, 0)
   }
@@ -170,6 +173,178 @@ final class UserConfigTests: XCTestCase {
     XCTAssertFalse(subject.changeDirectory(to: filePath))
     XCTAssertEqual(Defaults[.configDir], tempBaseDir)
     XCTAssertEqual(testAlertManager.shownAlerts.count, 1)
+  }
+
+  func testChangeDirectoryPreservesPendingEditWhenTargetHasNoConfig() throws {
+    subject.ensureAndLoad()
+    waitForConfigLoad()
+
+    // Edit inside the 300ms debounce window: the save has not run yet.
+    subject.root = Group(
+      key: nil,
+      actions: [
+        .action(
+          Action(key: "z", type: .url, label: "PendingEdit", value: "https://pending.example"))
+      ])
+
+    let newDir = tempBaseDir.appending("/PendingEditDir")
+    XCTAssertTrue(subject.changeDirectory(to: newDir))
+    waitForConfigLoad()
+
+    let onDisk = try String(contentsOfFile: subject.path, encoding: .utf8)
+    XCTAssertTrue(onDisk.contains("PendingEdit"))
+    XCTAssertEqual(subject.root.actions(label: "PendingEdit").count, 1)
+    XCTAssertEqual(testAlertManager.shownAlerts.count, 0)
+  }
+
+  func testStaleSaveDoesNotPublishValidationErrorsOrChecksum() throws {
+    subject.ensureAndLoad()
+    waitForConfigLoad()
+
+    // The target config fails to decode, so loading it after the switch
+    // cannot overwrite the validation/checksum state asserted below.
+    let newDir = tempBaseDir.appending("/StaleSaveDir")
+    try FileManager.default.createDirectory(atPath: newDir, withIntermediateDirectories: true)
+    try "{ invalid json }".write(
+      to: URL(fileURLWithPath: newDir).appendingPathComponent("config.json"),
+      atomically: true, encoding: .utf8)
+    let oldPath = subject.path
+
+    // Schedule a real debounced save captured against the old directory.
+    let capturedRoot = Group(
+      key: nil,
+      actions: [
+        .action(
+          Action(key: "c", type: .url, label: "Captured", value: "https://captured.example"))
+      ])
+    subject.root = capturedRoot
+    let sentinel = ValidationError(path: [9], message: "sentinel", type: .emptyKey)
+    subject.setValidationErrors([sentinel])
+
+    // Queue the directory switch on the main queue, then block main past the
+    // 300ms debounce so the save enqueues performSave behind the switch.
+    // Releasing main runs the switch's generation bump before performSave.
+    DispatchQueue.main.async {
+      self.subject.changeDirectory(to: newDir)
+    }
+    let gate = DispatchSemaphore(value: 0)
+    _ = gate.wait(timeout: .now() + 0.8)
+
+    // The switch snapshots this root, so its flushed checksum differs from
+    // the stale save's captured payload.
+    let flushedRoot = Group(
+      key: nil,
+      actions: [
+        .action(
+          Action(key: "d", type: .url, label: "Flushed", value: "https://flushed.example"))
+      ])
+    subject.root = flushedRoot
+    waitForConfigLoad()
+
+    // The stale save was dropped entirely: sentinel validation survives
+    // (a live save of the valid captured root would publish no errors).
+    XCTAssertEqual(subject.validationErrors, [sentinel])
+
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes, .sortedKeys]
+    XCTAssertEqual(
+      try Data(contentsOf: URL(fileURLWithPath: oldPath)), try encoder.encode(flushedRoot))
+
+    // The recorded checksum is the flushed snapshot's, not the stale
+    // payload's: writing the captured payload externally still conflicts.
+    // (If the stale save had published its checksum, this would match.)
+    testAlertManager.reset()
+    try encoder.encode(capturedRoot).write(to: subject.url)
+    subject.saveConfig()
+    XCTAssertTrue(
+      testAlertManager.shownAlerts.contains {
+        $0.message.contains("Configuration file changed on disk")
+      })
+  }
+
+  func testReloadFromFileInvalidatesPendingDebouncedSave() throws {
+    subject.ensureAndLoad()
+    waitForConfigLoad()
+    let reloadedRoot = subject.root
+
+    // Edit inside the 300ms debounce window: the save has not run yet.
+    subject.root = Group(
+      key: nil,
+      actions: [
+        .action(
+          Action(key: "z", type: .url, label: "DiscardedEdit", value: "https://discarded.example"))
+      ])
+
+    subject.reloadFromFile()
+    waitForConfigLoad()
+
+    // Wait past the debounce window so a save that was not invalidated
+    // would have fired and overwritten the reloaded file by now.
+    let flushed = expectation(description: "debounce window elapsed")
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { flushed.fulfill() }
+    wait(for: [flushed], timeout: 2.0)
+
+    // Cross-decode equality would compare fresh Action uiids minted by
+    // each decode; compare persisted JSON with app encoder settings instead.
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes, .sortedKeys]
+    XCTAssertEqual(try encoder.encode(subject.root), try encoder.encode(reloadedRoot))
+    XCTAssertEqual(subject.root.actions(label: "DiscardedEdit").count, 0)
+    let onDisk = try String(contentsOfFile: subject.path, encoding: .utf8)
+    XCTAssertFalse(onDisk.contains("DiscardedEdit"))
+    XCTAssertEqual(testAlertManager.shownAlerts.count, 0)
+  }
+
+  func testCancelledDirectorySwitchReschedulesPendingEdit() throws {
+    subject.ensureAndLoad()
+    waitForConfigLoad()
+    let oldDir = tempBaseDir
+    let oldPath = subject.path
+
+    // Target directory already has a config, so the switch asks first.
+    let newDir = tempBaseDir.appending("/CancelSwitchDir")
+    try FileManager.default.createDirectory(atPath: newDir, withIntermediateDirectories: true)
+    try String(contentsOfFile: oldPath, encoding: .utf8).write(
+      to: URL(fileURLWithPath: newDir).appendingPathComponent("config.json"),
+      atomically: true, encoding: .utf8)
+
+    // External change to the old file, so the switch prompt appears.
+    let external = Group(
+      key: nil,
+      actions: [
+        .action(
+          Action(key: "e", type: .url, label: "ExternalEdit", value: "https://external.example"))
+      ])
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes, .sortedKeys]
+    try encoder.encode(external).write(to: subject.url)
+
+    testAlertManager.reset()
+    // First prompt (the switch) is cancelled; the rescheduled save then
+    // prompts again for the same external change and is overwritten.
+    testAlertManager.queuedResponses = [.alertSecondButtonReturn, .alertFirstButtonReturn]
+
+    // Pending edit inside the debounce window.
+    subject.root = Group(
+      key: nil,
+      actions: [
+        .action(
+          Action(key: "z", type: .url, label: "PendingEdit", value: "https://pending.example"))
+      ])
+
+    XCTAssertFalse(subject.changeDirectory(to: newDir))
+    XCTAssertEqual(Defaults[.configDir], oldDir)
+
+    // The rescheduled save debounces 300ms, prompts, then writes.
+    let flushed = expectation(description: "rescheduled save flushed")
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { flushed.fulfill() }
+    wait(for: [flushed], timeout: 2.0)
+
+    XCTAssertEqual(Defaults[.configDir], oldDir)
+    let onDisk = try String(contentsOfFile: oldPath, encoding: .utf8)
+    XCTAssertTrue(onDisk.contains("PendingEdit"))
+    XCTAssertFalse(onDisk.contains("ExternalEdit"))
+    XCTAssertEqual(testAlertManager.shownAlerts.count, 2)
   }
 
   func testTextActionRoundTrips() throws {
@@ -195,6 +370,48 @@ final class UserConfigTests: XCTestCase {
     XCTAssertEqual(
       Action(key: "s", type: .text, value: value).displayName,
       String(value.prefix(40)))
+  }
+
+  func testActionsByLabelCollectsNestedMatchesInDocumentOrder() {
+    let root = Group(
+      key: nil,
+      actions: [
+        .action(Action(key: "a", type: .url, label: "Open", value: "https://one.example")),
+        .group(
+          Group(
+            key: "g",
+            actions: [
+              .action(Action(key: "b", type: .url, label: "Open", value: "https://two.example")),
+              .group(
+                Group(
+                  key: "h",
+                  actions: [
+                    .action(
+                      Action(
+                        key: "c", type: .url, label: "Open", value: "https://three.example")),
+                    .action(
+                      Action(
+                        key: "d", type: .url, label: "Other", value: "https://four.example")),
+                  ])),
+            ])),
+      ])
+
+    let matches = root.actions(label: "Open")
+
+    // Duplicate labels stay visible as a count, which is how the URL scheme rejects ambiguity.
+    XCTAssertEqual(
+      matches.map(\.value),
+      ["https://one.example", "https://two.example", "https://three.example"])
+  }
+
+  func testActionsByLabelReturnsEmptyWhenLabelIsMissing() {
+    let root = Group(
+      key: nil,
+      actions: [
+        .action(Action(key: "a", type: .url, label: "Open", value: "https://one.example"))
+      ])
+
+    XCTAssertTrue(root.actions(label: "Missing").isEmpty)
   }
 
   private func waitForConfigLoad() {

@@ -10,6 +10,11 @@ class UserConfig: ObservableObject {
     didSet {
       if !isLoading && root != emptyRoot && root != oldValue {
         saveConfigAsync()
+      } else if isLoading && !isApplyingLoadedRoot && root != oldValue {
+        // Edits made while a load is in flight would otherwise be overwritten
+        // by the load completion; tag the in-progress load so only its
+        // completion keeps the current root and reschedules a save.
+        mutatedDuringLoadID = latestLoadID
       }
     }
   }
@@ -18,12 +23,23 @@ class UserConfig: ObservableObject {
   @Published var validationErrorsByPath: [String: ValidationErrorType] = [:]
 
   let fileName = "config.json"
-  private let alertHandler: AlertHandler
+  let alertHandler: AlertHandler
   private let fileManager: FileManager
   private var lastReadChecksum: String?
   private var isLoading = false
+  // Main-thread load bookkeeping: loadConfig is called on the main thread and
+  // its completions return there, same as isLoading above.
+  private var latestLoadID = 0
+  // Load ID an edit was made during; nil when no load window holds an edit.
+  private var mutatedDuringLoadID: Int?
+  private var isApplyingLoadedRoot = false
   private let configIOQueue = DispatchQueue(label: "ConfigIO", qos: .userInitiated)
   private var saveWorkItem: DispatchWorkItem?
+  // Guards saveGeneration and lastReadChecksum. The lock is held only for
+  // brief generation/checksum reads and writes, never across file I/O.
+  private let stateLock = NSLock()
+  // Bumped when the config directory changes so saves captured earlier are dropped.
+  private var saveGeneration = 0
 
   init(
     alertHandler: AlertHandler = DefaultAlertHandler(),
@@ -31,6 +47,44 @@ class UserConfig: ObservableObject {
   ) {
     self.alertHandler = alertHandler
     self.fileManager = fileManager
+  }
+
+  private func readSaveGeneration() -> Int {
+    stateLock.lock()
+    defer { stateLock.unlock() }
+    return saveGeneration
+  }
+
+  /// Increments the generation under the lock and returns the new value.
+  private func advanceSaveGeneration() -> Int {
+    stateLock.lock()
+    defer { stateLock.unlock() }
+    saveGeneration &+= 1
+    return saveGeneration
+  }
+
+  // Compare-and-restore: only roll back when the generation is still the
+  // value the failed switch bumped to. A bump made during the switch modal
+  // (synchronous save, reload, another switch) must not be overwritten, or
+  // saves captured against it would look current again.
+  private func restoreSaveGeneration(_ generation: Int, expectedCurrent: Int) {
+    stateLock.lock()
+    defer { stateLock.unlock() }
+    if saveGeneration == expectedCurrent {
+      saveGeneration = generation
+    }
+  }
+
+  private func readLastReadChecksum() -> String? {
+    stateLock.lock()
+    defer { stateLock.unlock() }
+    return lastReadChecksum
+  }
+
+  private func writeLastReadChecksum(_ checksum: String?) {
+    stateLock.lock()
+    defer { stateLock.unlock() }
+    lastReadChecksum = checksum
   }
 
   // MARK: - Public Interface
@@ -42,59 +96,113 @@ class UserConfig: ObservableObject {
   }
 
   func reloadFromFile() {
+    // Drain first, as in changeDirectory: an in-flight performSave write
+    // must land (and publish its checksum) before the reload reads the
+    // file, or the reload can read pre-write bytes. Deadlock-free: this
+    // runs on main, and IO-queue work never sync-waits on main (hops are
+    // main.async only), so main -> IO cannot cycle.
+    configIOQueue.sync {}
+    // Invalidate saves captured against the pre-reload root, mirroring a
+    // directory switch: without this a debounced save scheduled before the
+    // reload can fire after it and overwrite the reloaded file.
+    saveWorkItem?.cancel()
+    saveWorkItem = nil
+    _ = advanceSaveGeneration()
     Events.send(.willReload)
-    loadConfig(suppressAlerts: true)
+    loadConfig()
     Events.send(.didReload)
   }
 
-  func firstAction(label: String) -> Action? {
-    root.firstAction(label: label)
+  /// True when the file on disk differs from the checksum recorded at load or save.
+  private func hasFileConflict() -> Bool {
+    guard let lastChecksum = readLastReadChecksum(), exists else { return false }
+    return getCurrentFileChecksum() != lastChecksum
   }
 
-  func hasDuplicateActionLabel(_ label: String) -> Bool {
-    root.hasDuplicateActionLabel(label)
+  private enum FileConflictResolution {
+    case proceed
+    case readFromFile
+    case cancelled
+  }
+
+  /// Shows the conflict alert when the file changed on disk. Returns how the
+  /// user resolved it; callers must distinguish read-from-file (state was
+  /// already reloaded) from cancel (state unchanged) because rollback differs.
+  /// Must be called on the main queue.
+  private func resolveFileConflict() -> FileConflictResolution {
+    guard hasFileConflict() else { return .proceed }
+
+    let result = alertHandler.showAlert(
+      style: .warning,
+      message: "Configuration file changed on disk",
+      informativeText:
+        "The configuration file has been modified outside of the app. Choose 'Read from File' to load the external changes, or 'Overwrite' to save your current changes.",
+      buttons: ["Overwrite", "Cancel", "Read from File"]
+    )
+
+    switch result {
+    case .alertThirdButtonReturn:  // Read from File (rightmost, default)
+      reloadFromFile()
+      return .readFromFile
+    case .alertFirstButtonReturn:  // Overwrite
+      return .proceed
+    default:  // Cancel
+      return .cancelled
+    }
   }
 
   func saveConfig() {
-    // Check for file conflicts before saving
-    if let lastChecksum = lastReadChecksum, exists {
-      let currentChecksum = getCurrentFileChecksum()
-      if currentChecksum != lastChecksum {
-        let result = alertHandler.showAlert(
-          style: .warning,
-          message: "Configuration file changed on disk",
-          informativeText:
-            "The configuration file has been modified outside of the app. Choose 'Read from File' to load the external changes, or 'Overwrite' to save your current changes.",
-          buttons: ["Overwrite", "Cancel", "Read from File"]
-        )
+    // A synchronous save supersedes debounced saves captured against the same root.
+    saveWorkItem?.cancel()
+    saveWorkItem = nil
+    // Drain so an in-flight performSave write cannot land after this write
+    // with older bytes. Safe here: every caller runs on main (tests) or not
+    // at all (prod saves go through saveConfigAsync/performSave), never on
+    // configIOQueue, and IO work never sync-waits on main.
+    configIOQueue.sync {}
+    let targetURL = url
+    // Bump so an already-executing async save drops at its generation guards
+    // instead of overwriting this write afterwards with an older root.
+    let generation = advanceSaveGeneration()
+    let currentRoot = root
 
-        switch result {
-        case .alertThirdButtonReturn:  // Read from File (rightmost, default)
-          reloadFromFile()
-          return
-        case .alertFirstButtonReturn:  // Overwrite
-          break  // Continue with save
-        default:  // Cancel
-          return
-        }
-      }
-    }
+    guard resolveFileConflict() == .proceed else { return }
 
-    setValidationErrors(ConfigValidator.validate(group: root))
+    let validationErrors = ConfigValidator.validate(group: currentRoot)
+    guard generation == readSaveGeneration() else { return }
+    setValidationErrors(validationErrors)
 
+    let jsonData: Data
     do {
-      let encoder = JSONEncoder()
-      encoder.outputFormatting = [
-        .prettyPrinted, .withoutEscapingSlashes, .sortedKeys,
-      ]
-      let jsonData = try encoder.encode(root)
-
-      try writeFile(data: jsonData)
-
-      // Update checksum after successful write using data directly
-      lastReadChecksum = calculateChecksum(jsonData)
+      jsonData = try Self.makeEncoder().encode(currentRoot)
     } catch {
       handleError(error, critical: true)
+      return
+    }
+
+    // Unlocked write to the captured URL: a mid-write directory switch leaves
+    // a stale write in the abandoned directory; the recheck keeps it unpublished.
+    stateLock.lock()
+    let isCurrent = generation == saveGeneration
+    stateLock.unlock()
+    guard isCurrent else { return }
+
+    var writeError: Error?
+    do {
+      try writeFile(data: jsonData, to: targetURL)
+    } catch {
+      writeError = error
+    }
+
+    stateLock.lock()
+    let stillCurrent = generation == saveGeneration
+    if stillCurrent, writeError == nil {
+      lastReadChecksum = calculateChecksum(jsonData)
+    }
+    stateLock.unlock()
+
+    if let writeError, stillCurrent {
+      handleError(writeError, critical: true)
     }
   }
 
@@ -105,50 +213,31 @@ class UserConfig: ObservableObject {
     // Create a new debounced save work item
     let currentRoot = root
     let targetURL = url
+    let generation = readSaveGeneration()
     let workItem = DispatchWorkItem { [weak self] in
       guard let self = self else { return }
 
       // Perform file I/O on background queue
-      let encoder = JSONEncoder()
-      encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes, .sortedKeys]
-
       do {
-        let jsonData = try encoder.encode(currentRoot)
+        let jsonData = try Self.makeEncoder().encode(currentRoot)
 
-        // Check conflicts on background queue first, then switch to main for UI
-        if targetURL == self.url, let lastChecksum = self.lastReadChecksum, self.exists {
-          let currentChecksum = self.getCurrentFileChecksum()
-          if currentChecksum != lastChecksum {
-            DispatchQueue.main.async {
-              let result = self.alertHandler.showAlert(
-                style: .warning,
-                message: "Configuration file changed on disk",
-                informativeText:
-                  "The configuration file has been modified outside of the app. Choose 'Read from File' to load the external changes, or 'Overwrite' to save your current changes.",
-                buttons: ["Overwrite", "Cancel", "Read from File"]
-              )
-
-              switch result {
-              case .alertThirdButtonReturn:  // Read from File
-                self.reloadFromFile()
-                return
-              case .alertFirstButtonReturn:  // Overwrite
-                break  // Continue with save
-              default:  // Cancel
-                return
-              }
-
-              // Continue with save after conflict resolution
-              self.performSaveWithData(
-                jsonData, currentRoot: currentRoot, targetURL: targetURL)
+        // Check conflicts on background queue first, then switch to main for UI.
+        if generation == self.readSaveGeneration(), self.hasFileConflict() {
+          DispatchQueue.main.async {
+            guard generation == self.readSaveGeneration(),
+              self.resolveFileConflict() == .proceed else {
+              return
             }
-            return
+            self.performSave(
+              jsonData, currentRoot: currentRoot, targetURL: targetURL,
+              generation: generation)
           }
+          return
         }
 
         DispatchQueue.main.async {
-          self.performSaveWithData(
-            jsonData, currentRoot: currentRoot, targetURL: targetURL)
+          self.performSave(
+            jsonData, currentRoot: currentRoot, targetURL: targetURL, generation: generation)
         }
       } catch {
         DispatchQueue.main.async {
@@ -163,26 +252,45 @@ class UserConfig: ObservableObject {
     configIOQueue.asyncAfter(deadline: .now() + .milliseconds(300), execute: workItem)
   }
 
-  private func performSaveWithData(_ jsonData: Data, currentRoot: Group, targetURL: URL) {
-    // Validation on main queue
+  /// Writes a captured snapshot only while the config directory is unchanged since capture.
+  /// Internal seam for saveConfigAsync's main-queue hops.
+  func performSave(
+    _ jsonData: Data, currentRoot: Group, targetURL: URL, generation: Int
+  ) {
+    // Validate into a local first. A stale save must not publish validation
+    // errors or a checksum for a directory it no longer belongs to.
     let validationErrors = ConfigValidator.validate(group: currentRoot)
+    guard generation == readSaveGeneration() else { return }
     setValidationErrors(validationErrors)
 
-    // Back to background for file write
+    // Back to background for the file write. Unlocked write to the captured
+    // URL: a mid-write directory switch leaves a stale write in the abandoned
+    // directory, and the recheck below keeps it unpublished.
     configIOQueue.async { [weak self] in
       guard let self = self else { return }
 
-      do {
-        try jsonData.write(to: targetURL, options: .atomic)
+      self.stateLock.lock()
+      let isCurrent = generation == self.saveGeneration
+      self.stateLock.unlock()
+      guard isCurrent else { return }
 
-        DispatchQueue.main.async {
-          // Do not let a stale save change the checksum for a new directory.
-          guard targetURL == self.url else { return }
-          self.lastReadChecksum = self.calculateChecksum(jsonData)
-        }
+      var writeError: Error?
+      do {
+        try self.writeFile(data: jsonData, to: targetURL)
       } catch {
+        writeError = error
+      }
+
+      self.stateLock.lock()
+      let stillCurrent = generation == self.saveGeneration
+      if stillCurrent, writeError == nil {
+        self.lastReadChecksum = self.calculateChecksum(jsonData)
+      }
+      self.stateLock.unlock()
+
+      if let writeError, stillCurrent {
         DispatchQueue.main.async {
-          self.handleError(error, critical: true)
+          self.handleError(writeError, critical: true)
         }
       }
     }
@@ -253,23 +361,88 @@ class UserConfig: ObservableObject {
     saveWorkItem?.cancel()
     saveWorkItem = nil
 
-    let previousData = try? Data(contentsOf: url)
+    // Drain the serial IO queue before snapshotting or bumping the generation.
+    // A performSave write runs unlocked on this queue after passing its
+    // generation check, so it can still be in flight here; without the barrier
+    // it could land after the flush-write below and leave stale bytes against
+    // the snapshot checksum. Deadlock-free: this runs on the main thread and
+    // IO-queue work never synchronously waits on main (alerts and main-queue
+    // hops are async-dispatch only), so main -> IO cannot cycle.
+    configIOQueue.sync {}
+
     let previousRoot = root
+    let previousGeneration = readSaveGeneration()
+    // Bump the generation before copying so in-flight saves captured against
+    // the old directory drop their checksum publish. The snapshot, not the
+    // on-disk file, carries edits still inside the debounce window.
+    let switchGeneration = advanceSaveGeneration()
+
+    let snapshotData: Data
+    do {
+      snapshotData = try Self.makeEncoder().encode(previousRoot)
+    } catch {
+      restoreSaveGeneration(previousGeneration, expectedCurrent: switchGeneration)
+      saveConfigAsync()
+      alertHandler.showAlert(
+        style: .critical,
+        message: "Failed to copy config to \(newDir): \(error)\nKeeping \(oldDir).")
+      return false
+    }
+
+    let targetPath = (newDir as NSString).appendingPathComponent(fileName)
+    if fileManager.fileExists(atPath: targetPath) {
+      // Never overwrite a config already present in the target directory.
+      // Flush pending edits to the old file first so they are not lost when
+      // the target config is loaded below, after the same conflict prompt
+      // the save paths use.
+      switch resolveFileConflict() {
+      case .readFromFile:
+        // The prompt already reloaded the old file, and that reload bumped
+        // the generation again. Keep the bumped generation: restoring the
+        // previous one would resurrect pre-reload saves, whose captured
+        // root would then overwrite the reloaded file. Nothing to
+        // reschedule: the reloaded root already matches the file on disk.
+        return false
+      case .cancelled:
+        // Nothing was reloaded, so the previous generation is valid again
+        // unless the generation moved during the modal; the CAS restore
+        // then no-ops rather than resurrecting pre-modal saves.
+        // Reschedule so edits still in memory are not stranded by the
+        // cancelled switch. The drain above left file and checksum
+        // consistent, so the rescheduled save prompts only for a genuine
+        // external change, not a switch-induced mismatch. After a CAS
+        // miss the reschedule is still safe: saveConfigAsync captures the
+        // current generation and root at schedule time.
+        restoreSaveGeneration(previousGeneration, expectedCurrent: switchGeneration)
+        saveConfigAsync()
+        return false
+      case .proceed:
+        break
+      }
+      do {
+        try writeFile(data: snapshotData, to: url)
+        writeLastReadChecksum(calculateChecksum(snapshotData))
+      } catch {
+        restoreSaveGeneration(previousGeneration, expectedCurrent: switchGeneration)
+        saveConfigAsync()
+        alertHandler.showAlert(
+          style: .critical,
+          message: "Failed to copy config to \(newDir): \(error)\nKeeping \(oldDir).")
+        return false
+      }
+    }
 
     Defaults[.configDir] = newDir
 
-    // Never overwrite a config already present in the target directory.
-    if !exists {
+    if !fileManager.fileExists(atPath: targetPath) {
       do {
-        if let previousData = previousData {
-          try writeFile(data: previousData)
-        } else {
-          let encoder = JSONEncoder()
-          encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes, .sortedKeys]
-          try writeFile(data: try encoder.encode(previousRoot))
-        }
+        try writeFile(data: snapshotData)
       } catch {
         Defaults[.configDir] = oldDir
+        // Back to the old directory, so its earlier saves are valid again.
+        // Reschedule so the pending edits survive the failed switch.
+        restoreSaveGeneration(previousGeneration, expectedCurrent: switchGeneration)
+        saveConfigAsync()
         alertHandler.showAlert(
           style: .critical,
           message: "Failed to copy config to \(newDir): \(error)\nKeeping \(oldDir).")
@@ -317,8 +490,15 @@ class UserConfig: ObservableObject {
     try writeFile(data: data)
   }
 
-  private func writeFile(data: Data) throws {
-    try data.write(to: url, options: .atomic)
+  private static func makeEncoder() -> JSONEncoder {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes, .sortedKeys]
+    return encoder
+  }
+
+  /// Single write path; targetURL pins the directory a save was captured against.
+  private func writeFile(data: Data, to targetURL: URL? = nil) throws {
+    try data.write(to: targetURL ?? url, options: .atomic)
   }
 
   private func readFile() throws -> String {
@@ -345,27 +525,27 @@ class UserConfig: ObservableObject {
     }
   }
 
-  // Background queue version
-  private func getCurrentFileChecksumAsync(completion: @escaping (String?) -> Void) {
-    configIOQueue.async { [weak self] in
-      guard let self = self else {
-        DispatchQueue.main.async { completion(nil) }
-        return
-      }
-
-      let checksum = self.getCurrentFileChecksum()
-      DispatchQueue.main.async { completion(checksum) }
-    }
-  }
-
   // MARK: - Config Loading
 
-  private func loadConfig(suppressAlerts: Bool = false) {
+  private func loadConfig() {
     isLoading = true
+    latestLoadID += 1
+    let loadID = latestLoadID
+    // An explicit newer load supersedes an earlier load's edit window: a
+    // pre-switch edit tagged to the old load must not make this load keep
+    // the pre-switch root.
+    if mutatedDuringLoadID != nil && mutatedDuringLoadID != loadID {
+      mutatedDuringLoadID = nil
+    }
+    let loadGeneration = readSaveGeneration()
+    let loadURL = url
 
     guard exists else {
+      isApplyingLoadedRoot = true
       root = emptyRoot
-      validationErrors = []
+      isApplyingLoadedRoot = false
+      setValidationErrors([])
+      mutatedDuringLoadID = nil
       isLoading = false
       return
     }
@@ -374,7 +554,7 @@ class UserConfig: ObservableObject {
       guard let self = self else { return }
 
       do {
-        let configString = try self.readFile()
+        let configString = try String(contentsOf: loadURL, encoding: .utf8)
 
         guard let jsonData = configString.data(using: .utf8) else {
           throw NSError(
@@ -392,30 +572,65 @@ class UserConfig: ObservableObject {
         let validationErrors = ConfigValidator.validate(group: decodedRoot)
 
         DispatchQueue.main.async {
-          self.root = decodedRoot
-          self.lastReadChecksum = checksum
-          self.setValidationErrors(validationErrors)
-          self.isLoading = false
-
+          // A newer load supersedes this one: drop the publish entirely and
+          // leave isLoading and any edit tag to the newer load, whose start
+          // already cleared or retagged it.
+          guard loadID == self.latestLoadID else { return }
+          // The generation moved without a newer load (synchronous save, or
+          // a bump during a switch modal): drop the publish and clear an
+          // edit tagged to this load; the bumper owns the current root, so
+          // the edit must not carry into a later load.
+          guard loadGeneration == self.readSaveGeneration() else {
+            if self.mutatedDuringLoadID == loadID {
+              self.mutatedDuringLoadID = nil
+            }
+            self.isLoading = false
+            return
+          }
+          let mutated = self.mutatedDuringLoadID == loadID && self.root != emptyRoot
+          if self.mutatedDuringLoadID == loadID {
+            self.mutatedDuringLoadID = nil
+          }
+          if mutated {
+            // Keep the edited root. Publishing the loaded checksum anchors
+            // conflict detection to the file as read, so the rescheduled
+            // save prompts only if the file diverged externally since.
+            // Publish validation for the kept root, as performSave does.
+            self.writeLastReadChecksum(checksum)
+            self.setValidationErrors(ConfigValidator.validate(group: self.root))
+            self.isLoading = false
+            self.saveConfigAsync()
+          } else {
+            self.isApplyingLoadedRoot = true
+            self.root = decodedRoot
+            self.isApplyingLoadedRoot = false
+            self.writeLastReadChecksum(checksum)
+            self.setValidationErrors(validationErrors)
+            self.isLoading = false
+          }
         }
       } catch {
         DispatchQueue.main.async {
-          self.handleError(error, critical: false)
+          // Superseded: leave the edit tag to the newer load.
+          guard loadID == self.latestLoadID else { return }
+          let editDuringLoad =
+            self.mutatedDuringLoadID == loadID && self.root != emptyRoot
+          if self.mutatedDuringLoadID == loadID {
+            self.mutatedDuringLoadID = nil
+          }
           self.isLoading = false
+          // Generation moved: the bumper owns the current root, as on the
+          // success path above, so no reschedule here.
+          guard loadGeneration == self.readSaveGeneration() else { return }
+          self.handleError(error, critical: false)
+          // didSet suppressed scheduling during the failed load; reschedule
+          // or the edit stays in memory only.
+          if editDuringLoad {
+            self.saveConfigAsync()
+          }
         }
       }
     }
-  }
-
-  // MARK: - Validation
-
-  func validateWithoutAlerts() {
-    setValidationErrors(ConfigValidator.validate(group: root))
-  }
-
-  func finishEditingKey() {
-    validateWithoutAlerts()
-    // Config saves automatically via didSet on root
   }
 
   // MARK: - Error Handling
@@ -425,7 +640,7 @@ class UserConfig: ObservableObject {
       style: critical ? .critical : .warning, message: "\(error)")
     if critical {
       root = emptyRoot
-      validationErrors = []
+      setValidationErrors([])
     }
   }
 }
@@ -504,34 +719,6 @@ struct Action: Item, Codable, Equatable {
   var value: String
   var iconPath: String?
 
-  var displayName: String {
-    guard let labelValue = label else { return bestGuessDisplayName }
-    guard !labelValue.isEmpty else { return bestGuessDisplayName }
-    return labelValue
-  }
-
-  var bestGuessDisplayName: String {
-    switch type {
-    case .application:
-      return (value as NSString).lastPathComponent.replacingOccurrences(
-        of: ".app", with: "")
-    case .command:
-      return value.components(separatedBy: " ").first ?? value
-    case .folder:
-      return (value as NSString).lastPathComponent
-    case .url:
-      return "URL"
-    case .text:
-      let singleLine =
-        value
-        .replacingOccurrences(of: "\n", with: " ")
-        .replacingOccurrences(of: "\r", with: " ")
-        .replacingOccurrences(of: "\t", with: " ")
-      return String(singleLine.prefix(40))
-    default:
-      return value
-    }
-  }
   private enum CodingKeys: String, CodingKey { case key, type, label, value, iconPath }
 
   init(
@@ -625,34 +812,6 @@ struct Group: Item, Codable, Equatable {
     try c.encode(actions, forKey: .actions)
     if let l = label, !l.isEmpty { try c.encode(l, forKey: .label) }
     try c.encodeIfPresent(iconPath, forKey: .iconPath)
-  }
-}
-
-extension Group {
-  func firstAction(label: String) -> Action? {
-    matchingActions(label: label).first
-  }
-
-  func hasDuplicateActionLabel(_ label: String) -> Bool {
-    matchingActions(label: label).count > 1
-  }
-
-  private func matchingActions(label: String) -> [Action] {
-    var matches: [Action] = []
-
-    func walk(_ group: Group) {
-      for item in group.actions {
-        switch item {
-        case .action(let action):
-          if action.label == label { matches.append(action) }
-        case .group(let group):
-          walk(group)
-        }
-      }
-    }
-
-    walk(self)
-    return matches
   }
 }
 
