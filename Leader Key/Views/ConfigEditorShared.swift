@@ -115,20 +115,8 @@ extension Action {
       if iconPath.hasSuffix(".app") { return NSWorkspace.shared.icon(forFile: iconPath) }
       if let img = NSImage(systemSymbolName: iconPath, accessibilityDescription: nil) { return img }
     }
-    switch type {
-    case .application:
-      return NSWorkspace.shared.icon(forFile: value)
-    case .url:
-      return NSImage(systemSymbolName: "link", accessibilityDescription: nil)
-    case .command:
-      return NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
-    case .folder:
-      return NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
-    case .text:
-      return NSImage(systemSymbolName: "text.cursor", accessibilityDescription: nil)
-    default:
-      return NSImage(systemSymbolName: "questionmark", accessibilityDescription: nil)
-    }
+    if type == .application { return NSWorkspace.shared.icon(forFile: value) }
+    return NSImage(systemSymbolName: type.symbolName, accessibilityDescription: nil)
   }
 }
 

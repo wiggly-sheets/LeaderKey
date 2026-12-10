@@ -2,6 +2,48 @@ import Defaults
 import Kingfisher
 import SwiftUI
 
+// Single source of truth for action-type metadata. The editor picker lists
+// actionTypes, and every icon site reads symbolName.
+extension Type {
+  /// Ordered types offered in the editor picker. .group is a container, not an action type.
+  static let actionTypes: [Type] = [.application, .url, .command, .folder, .text]
+
+  var displayName: String {
+    switch self {
+    case .group: "Group"
+    case .application: "Application"
+    case .url: "URL"
+    case .command: "Command"
+    case .folder: "Folder"
+    case .text: "Text"
+    }
+  }
+
+  /// SF Symbol for the type. .application draws the app's own icon; this is its fallback.
+  var symbolName: String {
+    switch self {
+    case .group: "folder"
+    case .application: "questionmark"
+    case .url: "link"
+    case .command: "terminal"
+    case .folder: "folder"
+    case .text: "text.cursor"
+    }
+  }
+}
+
+/// A secondary-tinted SF Symbol in a fixed box, the shared look for type icons.
+private struct SymbolIcon: View {
+  let name: String
+  let size: NSSize
+
+  var body: some View {
+    Image(systemName: name)
+      .foregroundStyle(.secondary)
+      .frame(width: size.width, height: size.height, alignment: .center)
+  }
+}
+
 func actionIcon(item: ActionOrGroup, iconSize: NSSize, loadFavicons: Bool = true) -> some View {
   // Extract common properties
   let (iconPath, type, value): (String?, Type?, String?) =
@@ -30,45 +72,15 @@ func actionIcon(item: ActionOrGroup, iconSize: NSSize, loadFavicons: Bool = true
     switch type {
     case .application:
       return AnyView(AppIconImage(appPath: value ?? "", size: iconSize))
-    case .url:
-      if loadFavicons {
-        return AnyView(FavIconImage(url: value ?? "", icon: "link"))
-      } else {
-        return AnyView(
-          Image(systemName: "link")
-            .foregroundStyle(.secondary)
-            .frame(width: iconSize.width, height: iconSize.height, alignment: .center)
-        )
-      }
-    case .command:
-      return AnyView(
-        Image(systemName: "terminal")
-          .foregroundStyle(.secondary)
-          .frame(width: iconSize.width, height: iconSize.height, alignment: .center))
-    case .folder:
-      return AnyView(
-        Image(systemName: "folder")
-          .foregroundStyle(.secondary)
-          .frame(width: iconSize.width, height: iconSize.height, alignment: .center))
-    case .text:
-      return AnyView(
-        Image(systemName: "text.cursor")
-          .foregroundStyle(.secondary)
-          .frame(width: iconSize.width, height: iconSize.height, alignment: .center))
+    case .url where loadFavicons:
+      return AnyView(FavIconImage(url: value ?? "", icon: type.symbolName))
     default:
-      return AnyView(
-        Image(systemName: "questionmark")
-          .foregroundStyle(.secondary)
-          .frame(width: iconSize.width, height: iconSize.height, alignment: .center))
+      return AnyView(SymbolIcon(name: type.symbolName, size: iconSize))
     }
   }
 
   // Default case for groups
-  return AnyView(
-    Image(systemName: "folder")
-      .foregroundStyle(.secondary)
-      .frame(width: iconSize.width, height: iconSize.height, alignment: .center)
-  )
+  return AnyView(SymbolIcon(name: Type.group.symbolName, size: iconSize))
 }
 
 struct AppIconImage: View {
@@ -132,7 +144,10 @@ struct FavIconImage: View {
   }
 
   private var faviconURL: URL? {
-    guard !host.isEmpty else { return nil }
+    // Encode the host so it cannot break out of the path or inject a query item.
+    guard let host = host.addingPercentEncoding(withAllowedCharacters: .urlHostAllowed),
+      !host.isEmpty
+    else { return nil }
     switch source {
     case .duckDuckGo:
       return URL(string: "https://icons.duckduckgo.com/ip3/\(host).ico")
