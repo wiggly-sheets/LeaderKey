@@ -3,6 +3,11 @@ import Cocoa
 class CommandRunner {
   static let clipboardLimit = 1_048_576
 
+  /// Substitutes the clipboard as one single-quoted shell word.
+  ///
+  /// The placeholder only behaves as intended where it stands alone as an unquoted shell word.
+  /// Inside double quotes the replacement keeps its single quotes literally and its `$`,
+  /// backticks and backslashes still expand. Write `\{{clipboard}}` for the literal text.
   static func prepare(command: String, clipboard: String) -> String? {
     let clipboard = clipboard.replacingOccurrences(of: "\0", with: "")
     let placeholder = "{{clipboard}}"
@@ -30,15 +35,15 @@ class CommandRunner {
     return result
   }
 
-  static func run(_ command: String) {
+  static func run(_ command: String, alertHandler: AlertHandler = DefaultAlertHandler.shared) {
     let clipboard = NSPasteboard.general.string(forType: .string) ?? ""
     guard let command = prepare(command: command, clipboard: clipboard) else {
       DispatchQueue.main.async {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = "Clipboard too large"
-        alert.informativeText = "Clipboard text exceeds the 1 MiB limit. Shorten it and try again."
-        alert.runModal()
+        alertHandler.showAlert(
+          style: .warning,
+          message: "Clipboard too large",
+          informativeText: "Clipboard text exceeds the 1 MiB limit. Shorten it and try again.",
+          buttons: ["OK"])
       }
       return
     }
@@ -77,11 +82,11 @@ class CommandRunner {
         pipe.fileHandleForReading.readabilityHandler = nil
         errorPipe.fileHandleForReading.readabilityHandler = nil
         DispatchQueue.main.async {
-          let alert = NSAlert()
-          alert.alertStyle = .critical
-          alert.messageText = "Failed to run command"
-          alert.informativeText = error.localizedDescription
-          alert.runModal()
+          alertHandler.showAlert(
+            style: .critical,
+            message: "Failed to run command",
+            informativeText: error.localizedDescription,
+            buttons: ["OK"])
         }
         return
       }
@@ -100,12 +105,12 @@ class CommandRunner {
       if task.terminationStatus != 0 {
         let exitCode = task.terminationStatus
         DispatchQueue.main.async {
-          let alert = NSAlert()
-          alert.alertStyle = .critical
-          alert.messageText = "Command failed with exit code \(exitCode)"
-          alert.informativeText = [error, output].joined(separator: "\n").trimmingCharacters(
-            in: .whitespacesAndNewlines)
-          alert.runModal()
+          alertHandler.showAlert(
+            style: .critical,
+            message: "Command failed with exit code \(exitCode)",
+            informativeText: [error, output].joined(separator: "\n").trimmingCharacters(
+              in: .whitespacesAndNewlines),
+            buttons: ["OK"])
         }
       }
     }

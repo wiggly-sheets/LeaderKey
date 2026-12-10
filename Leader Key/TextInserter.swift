@@ -9,57 +9,46 @@ enum TextInserter {
     case tab
   }
 
+  /// Bounds UTF-16 units in the unicode payload of a single CGEvent, which large
+  /// strings can stall. A single grapheme larger than the limit (e.g. a ZWJ emoji
+  /// sequence) goes in its own chunk and exceeds the limit; a cluster cannot be split.
+  static let maxChunkUTF16Length = 20
+
+  private static let promptLock = NSLock()
   private static var promptedForAccessibility = false
 
   static func segments(for text: String) -> [Segment] {
-    let units = Array(text.utf16)
     var result: [Segment] = []
-    var buffer: [UniChar] = []
+    var buffer = ""
+    var bufferUTF16Length = 0
 
     func flush() {
       guard !buffer.isEmpty else { return }
-      result.append(.text(String(decoding: buffer, as: UTF16.self)))
+      result.append(.text(buffer))
       buffer.removeAll(keepingCapacity: true)
+      bufferUTF16Length = 0
     }
 
-    var index = 0
-    while index < units.count {
-      let unit = units[index]
-
-      if unit == 0x0A {
+    for character in text {
+      switch character {
+      case "\n", "\r\n":
         flush()
         result.append(.newline)
-        index += 1
-        continue
-      }
-      if unit == 0x09 {
+      case "\t":
         flush()
         result.append(.tab)
-        index += 1
-        continue
-      }
-      if unit < 0x20 || unit == 0x7F {
-        index += 1
-        continue
-      }
+      default:
+        // Drop control characters, which cannot be typed as text.
+        if character.unicodeScalars.allSatisfy({ $0.value < 0x20 || $0.value == 0x7F }) {
+          continue
+        }
 
-      let isHighSurrogate = unit >= 0xD800 && unit <= 0xDBFF
-      let hasLowSurrogate =
-        index + 1 < units.count && units[index + 1] >= 0xDC00 && units[index + 1] <= 0xDFFF
-      let width = isHighSurrogate && hasLowSurrogate ? 2 : 1
-
-      if buffer.count + width > 20 {
-        flush()
-      }
-
-      buffer.append(unit)
-      if width == 2 {
-        buffer.append(units[index + 1])
-      }
-      index += width
-
-      if buffer.count == 20 {
-        flush()
+        let utf16Length = String(character).utf16.count
+        if !buffer.isEmpty && bufferUTF16Length + utf16Length > maxChunkUTF16Length {
+          flush()
+        }
+        buffer.append(character)
+        bufferUTF16Length += utf16Length
       }
     }
 
@@ -67,23 +56,22 @@ enum TextInserter {
     return result
   }
 
-  static func insert(_ text: String) {
+  static func insert(_ text: String, alertHandler: AlertHandler = DefaultAlertHandler.shared) {
     guard !text.isEmpty else { return }
 
     guard !IsSecureEventInputEnabled() else {
-      showAlert(
+      alertHandler.showAlert(
         title: "Secure input is active",
         message: "Leader Key cannot insert text while secure input is enabled.")
       return
     }
 
     guard AXIsProcessTrusted() else {
-      if !promptedForAccessibility {
-        promptedForAccessibility = true
+      if claimAccessibilityPrompt() {
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
         AXIsProcessTrustedWithOptions(options as CFDictionary)
       }
-      showAlert(
+      alertHandler.showAlert(
         title: "Accessibility permission required",
         message:
           "Enable Leader Key in System Settings > Privacy & Security > Accessibility to insert text snippets."
@@ -94,6 +82,18 @@ enum TextInserter {
     DispatchQueue.global(qos: .userInteractive).async {
       post(segments(for: text))
     }
+  }
+
+  /// Returns true only on the first call, so the system prompt is shown once.
+  private static func claimAccessibilityPrompt() -> Bool {
+    promptLock.lock()
+    defer { promptLock.unlock() }
+
+    if promptedForAccessibility {
+      return false
+    }
+    promptedForAccessibility = true
+    return true
   }
 
   private static func post(_ segments: [Segment]) {
@@ -131,14 +131,5 @@ enum TextInserter {
       .post(tap: .cghidEventTap)
     CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false)?
       .post(tap: .cghidEventTap)
-  }
-
-  private static func showAlert(title: String, message: String) {
-    let alert = NSAlert()
-    alert.messageText = title
-    alert.informativeText = message
-    alert.alertStyle = .warning
-    alert.addButton(withTitle: "OK")
-    alert.runModal()
   }
 }
