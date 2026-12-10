@@ -23,134 +23,156 @@ enum CheatsheetSearch {
     query: String,
     limit: Int = maxResults
   ) -> [Result] {
+    guard limit > 0 else { return [] }
     let normalizedQuery = FuzzyMatcher.normalizeQuery(query)
-    let exact = exactResults(in: root, query: normalizedQuery, limit: limit)
+    if normalizedQuery.isEmpty {
+      // Empty query matches every entry in document order with no highlights.
+      // Cap the walk at `limit` so later entries are never visited.
+      return flatten(root, limit: limit).map { Result(item: $0.item, path: $0.path) }
+    }
+    let entries = flatten(root)
+    let exact = exactResults(in: entries, query: normalizedQuery, limit: limit)
 
-    guard !normalizedQuery.isEmpty, normalizedQuery.count > 1, exact.count < limit
+    guard normalizedQuery.count > 1, exact.count < limit
     else { return exact }
 
     let tokens = normalizedQuery.split(separator: " ").map(String.init)
     let fuzzy = fuzzyResults(
-      in: root,
+      entries: entries,
       tokens: tokens,
       limit: min(maxFuzzyResults, limit - exact.count),
       excluding: Set(exact.map(\.id)))
     return exact + fuzzy
   }
 
+  /// One node of the search tree. Flattened once per search so the exact and
+  /// fuzzy passes share one tree walk. Only the item, its key path and its
+  /// ancestor labels are stored; field strings are built on demand by
+  /// whichever pass actually visits the entry.
+  private struct Entry {
+    let item: ActionOrGroup
+    let path: [String]
+    let ancestorLabels: [String]
+
+    var displayName: String { item.item.displayName }
+
+    /// Raw strings the exact substring pass tests (labels, keys, value, ancestors).
+    var exactFields: [String] {
+      switch item {
+      case .action(let action):
+        return
+          [
+            action.key,
+            action.key.flatMap(KeyMaps.glyph),
+            action.label,
+            Optional(action.displayName),
+            action.value,
+          ].compactMap { $0 } + ancestorLabels
+      case .group(let group):
+        return
+          [
+            group.key,
+            group.key.flatMap(KeyMaps.glyph),
+            group.label,
+            Optional(group.displayName),
+          ].compactMap { $0 } + ancestorLabels
+      }
+    }
+
+    /// Weighted fields the fuzzy pass scores; higher weight means a stronger signal.
+    var fuzzyFields: [(text: String, weight: Double)] {
+      let groupPath = ancestorLabels.joined(separator: " ")
+      switch item {
+      case .action(let action):
+        return [
+          (action.label ?? "", 1.0),
+          (action.key ?? "", 0.8),
+          (action.displayName, 0.6),
+          (action.value, 0.4),
+          (groupPath, 0.3),
+        ]
+      case .group(let group):
+        return [
+          (group.label ?? "", 1.0),
+          (group.key ?? "", 0.8),
+          (group.displayName, 0.6),
+          (groupPath, 0.3),
+        ]
+      }
+    }
+  }
+
+  private static func flatten(_ root: Group, limit: Int? = nil) -> [Entry] {
+    var entries: [Entry] = []
+
+    func walk(_ group: Group, ancestorKeys: [String], ancestorLabels: [String]) {
+      for item in group.actions {
+        if let limit, entries.count >= limit { return }
+        let key = item.item.key ?? ""
+        let path = key.isEmpty ? ancestorKeys : ancestorKeys + [key]
+
+        entries.append(Entry(item: item, path: path, ancestorLabels: ancestorLabels))
+
+        if case .group(let child) = item {
+          if let limit, entries.count >= limit { return }
+          let labels = ancestorLabels + [child.label, child.displayName].compactMap { $0 }
+          walk(child, ancestorKeys: path, ancestorLabels: labels)
+        }
+      }
+    }
+
+    walk(root, ancestorKeys: [], ancestorLabels: [])
+    return entries
+  }
+
   private static func exactResults(
-    in root: Group,
+    in entries: [Entry],
     query: String,
     limit: Int
   ) -> [Result] {
     let tokens = query.split(separator: " ").map(String.init)
     var rows: [Result] = []
 
-    func walk(_ group: Group, ancestorKeys: [String], ancestorLabels: [String]) {
-      for item in group.actions {
-        if rows.count >= limit { return }
-
-        let key = item.item.key ?? ""
-        let path = key.isEmpty ? ancestorKeys : ancestorKeys + [key]
-
-        switch item {
-        case .action(let action):
-          let fields: [String?] =
-            [
-              action.key,
-              action.key.flatMap(KeyMaps.glyph),
-              action.label,
-              action.displayName,
-              action.value,
-            ] + ancestorLabels.map(Optional.some)
-          if matches(fields, query: query) {
-            rows.append(
-              Result(
-                item: item, path: path,
-                highlights: highlights(in: action.displayName, tokens: tokens)))
-          }
-        case .group(let child):
-          let fields: [String?] =
-            [
-              child.key,
-              child.key.flatMap(KeyMaps.glyph),
-              child.label,
-              child.displayName,
-            ] + ancestorLabels.map(Optional.some)
-          if matches(fields, query: query) {
-            rows.append(
-              Result(
-                item: item, path: path,
-                highlights: highlights(in: child.displayName, tokens: tokens)))
-          }
-
-          let labels = ancestorLabels + [child.label, child.displayName].compactMap { $0 }
-          walk(child, ancestorKeys: path, ancestorLabels: labels)
-        }
-      }
+    for entry in entries {
+      if rows.count >= limit { break }
+      guard matches(entry.exactFields, query: query) else { continue }
+      rows.append(
+        Result(
+          item: entry.item, path: entry.path,
+          highlights: highlights(in: entry.displayName, tokens: tokens)))
     }
 
-    walk(root, ancestorKeys: [], ancestorLabels: [])
     return rows
   }
 
   private static func fuzzyResults(
-    in root: Group,
+    entries: [Entry],
     tokens: [String],
     limit: Int,
     excluding: Set<UUID>
   ) -> [Result] {
-    var scored: [ScoredResult] = []
-    var order = 0
+    var candidates: [(entry: Entry, score: Int, order: Int)] = []
+    var best = 0
+    let normalizedTokens = tokens.map(FuzzyMatcher.normalizeQuery)
 
-    func walk(_ group: Group, ancestorKeys: [String], ancestorLabels: [String]) {
-      for item in group.actions {
-        let key = item.item.key ?? ""
-        let path = key.isEmpty ? ancestorKeys : ancestorKeys + [key]
-        let groupPath = ancestorLabels.joined(separator: " ")
+    for (order, entry) in entries.enumerated() {
+      if excluding.contains(entry.item.uiid) { continue }
 
-        let fields: [(text: String, weight: Double)]
-        switch item {
-        case .action(let action):
-          fields = [
-            (action.label ?? "", 1.0),
-            (action.key ?? "", 0.8),
-            (action.displayName, 0.6),
-            (action.value, 0.4),
-            (groupPath, 0.3),
-          ]
-        case .group(let child):
-          fields = [
-            (child.label ?? "", 1.0),
-            (child.key ?? "", 0.8),
-            (child.displayName, 0.6),
-            (groupPath, 0.3),
-          ]
-        }
-
-        if let score = fuzzyScore(fields: fields, tokens: tokens), score > 0 {
-          scored.append(
-            ScoredResult(
-              result: Result(item: item, path: path),
-              score: score,
-              order: order))
-        }
-
-        order += 1
-
-        if case .group(let child) = item {
-          let labels = ancestorLabels + [child.label, child.displayName].compactMap { $0 }
-          walk(child, ancestorKeys: path, ancestorLabels: labels)
-        }
+      let normalizedFields = entry.fuzzyFields.compactMap {
+        field -> (text: String, weight: Double)? in
+        guard !field.text.isEmpty else { return nil }
+        return (FuzzyMatcher.normalize(field.text), field.weight)
       }
+      guard
+        let score = fuzzyScore(normalizedFields: normalizedFields, normalizedTokens: normalizedTokens),
+        score > 0
+      else { continue }
+
+      candidates.append((entry: entry, score: score, order: order))
+      best = max(best, score)
     }
 
-    walk(root, ancestorKeys: [], ancestorLabels: [])
-
-    let candidates = scored.filter {
-      $0.score > 0 && !excluding.contains($0.result.id)
-    }
-    guard let best = candidates.map(\.score).max(), best > 0 else { return [] }
+    guard best > 0 else { return [] }
     let threshold = Double(best) * 0.25
 
     return
@@ -161,26 +183,20 @@ enum CheatsheetSearch {
         return $0.order < $1.order
       }
       .prefix(limit)
-      .map { scored in
+      .map { candidate in
         Result(
-          item: scored.result.item,
-          path: scored.result.path,
-          highlights: highlights(in: scored.result.item.item.displayName, tokens: tokens))
+          item: candidate.entry.item,
+          path: candidate.entry.path,
+          highlights: highlights(in: candidate.entry.displayName, tokens: tokens))
       }
   }
 
   private static func fuzzyScore(
-    fields: [(text: String, weight: Double)],
-    tokens: [String]
+    normalizedFields: [(text: String, weight: Double)],
+    normalizedTokens: [String]
   ) -> Int? {
-    let normalizedFields = fields.compactMap { field -> (text: String, weight: Double)? in
-      guard !field.text.isEmpty else { return nil }
-      return (FuzzyMatcher.normalize(field.text), field.weight)
-    }
-
     var total = 0
-    for token in tokens {
-      let normalizedToken = FuzzyMatcher.normalizeQuery(token)
+    for normalizedToken in normalizedTokens {
       var best = 0.0
       for field in normalizedFields {
         guard
@@ -196,34 +212,18 @@ enum CheatsheetSearch {
     return total
   }
 
-  private static func matches(_ fields: [String?], query: String) -> Bool {
+  private static func matches(_ fields: [String], query: String) -> Bool {
     if query.isEmpty { return true }
     let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
-    return fields.compactMap { $0 }.contains {
+    return fields.contains {
       $0.range(of: query, options: options, locale: .current) != nil
     }
   }
 
   private static func highlights(in text: String, tokens: [String]) -> [Range<Int>] {
-    var ranges = tokens.flatMap { token in
-      FuzzyMatcher.score(text, query: token)?.ranges ?? []
-    }
-    ranges.sort { $0.lowerBound < $1.lowerBound }
-
-    var merged: [Range<Int>] = []
-    for range in ranges {
-      if let last = merged.last, range.lowerBound <= last.upperBound {
-        merged[merged.count - 1] = last.lowerBound..<max(last.upperBound, range.upperBound)
-      } else {
-        merged.append(range)
-      }
-    }
-    return merged
-  }
-
-  private struct ScoredResult {
-    let result: Result
-    let score: Int
-    let order: Int
+    FuzzyMatcher.mergedRanges(
+      tokens.flatMap { token in
+        FuzzyMatcher.score(text, query: token)?.ranges ?? []
+      })
   }
 }

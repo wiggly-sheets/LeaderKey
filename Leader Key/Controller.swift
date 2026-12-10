@@ -1,7 +1,6 @@
 import Cocoa
 import Combine
 import Defaults
-import SwiftUI
 
 enum KeyHelpers: UInt16 {
   case enter = 36
@@ -15,28 +14,16 @@ enum KeyHelpers: UInt16 {
   case rightArrow = 124
 }
 
-private final class CheatsheetWindowDelegate: NSObject, NSWindowDelegate {
-  weak var controller: Controller?
-
-  func windowDidResignKey(_ notification: Notification) {
-    guard let controller else { return }
-    DispatchQueue.main.async {
-      guard !controller.hasKeyWindow, controller.window.isVisible else { return }
-      controller.hide()
-    }
-  }
-}
-
-class Controller {
+class Controller: NSObject, NSWindowDelegate {
   var userState: UserState
   var userConfig: UserConfig
 
   var window: MainWindow!
   var cheatsheetWindow: NSWindow!
   private var cheatsheetTimer: Timer?
-  private let cheatsheetWindowDelegate = CheatsheetWindowDelegate()
   private var commandFMonitor: Any?
-  private var notificationObservers: [NSObjectProtocol] = []
+  private var themeTask: Task<Void, Never>?
+  private let alertHandler: AlertHandler
 
   private var cancellables = Set<AnyCancellable>()
 
@@ -44,22 +31,33 @@ class Controller {
     (window?.isKeyWindow ?? false) || (cheatsheetWindow?.isKeyWindow ?? false)
   }
 
-  init(userState: UserState, userConfig: UserConfig) {
+  init(userState: UserState, userConfig: UserConfig, alertHandler: AlertHandler = DefaultAlertHandler.shared) {
     self.userState = userState
     self.userConfig = userConfig
+    self.alertHandler = alertHandler
+    super.init()
+
     self.cheatsheetWindow = Cheatsheet.createWindow(for: userState)
     self.window = Theme.classFor(Defaults[.theme]).init(controller: self)
+    self.window.delegate = self
+    self.cheatsheetWindow.delegate = self
 
-    Task {
+    themeTask = Task { [weak self] in
       for await value in Defaults.updates(.theme, initial: false) {
-        let oldWindow = self.window
-        self.window = Theme.classFor(value).init(controller: self)
-        oldWindow?.delegate = nil
-        oldWindow?.close()
+        // Hop to the main actor: creating windows and closing the old one are AppKit work.
+        await MainActor.run { [weak self] in
+          guard let self else { return }
+          let oldWindow = self.window
+          self.window = Theme.classFor(value).init(controller: self)
+          self.window.delegate = self
+          oldWindow?.delegate = nil
+          oldWindow?.close()
+        }
       }
     }
 
-    Events.sink { event in
+    Events.sink { [weak self] event in
+      guard let self else { return }
       switch event {
       case .didReload:
         // This should all be handled by the themes
@@ -70,12 +68,20 @@ class Controller {
           self.hide()
           self.userState.isShowingRefreshState = false
         }
+      case .cheatsheetEndSearch:
+        self.window.makeKeyAndOrderFront(nil)
+      case .cheatsheetRunAction(let action):
+        self.hide {
+          self.runAction(action)
+        }
+      case .cheatsheetNavigate(let group):
+        self.userState.display = group.key
+        self.userState.navigateToGroup(group)
+        self.window.makeKeyAndOrderFront(nil)
+        self.positionCheatsheetWindowAfterLayout()
       default: break
       }
     }.store(in: &cancellables)
-
-    cheatsheetWindow.delegate = cheatsheetWindowDelegate
-    cheatsheetWindowDelegate.controller = self
 
     commandFMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
       [weak self] event in
@@ -86,47 +92,24 @@ class Controller {
       else {
         return event
       }
-      self.beginCheatsheetSearch()
-      return nil
+      return self.beginCheatsheetSearch() ? nil : event
     }
-
-    let nc = NotificationCenter.default
-    notificationObservers.append(
-      nc.addObserver(
-        forName: .lkCheatsheetRunAction, object: nil, queue: .main
-      ) { [weak self] notification in
-        guard let self, let action = notification.object as? Action else { return }
-        self.hide {
-          self.runAction(action)
-        }
-      })
-    notificationObservers.append(
-      nc.addObserver(
-        forName: .lkCheatsheetNavigate, object: nil, queue: .main
-      ) { [weak self] notification in
-        guard let self, let group = notification.object as? Group else { return }
-        self.userState.display = group.key
-        self.userState.navigateToGroup(group)
-        self.window.makeKeyAndOrderFront(nil)
-        delay(1) {
-          self.positionCheatsheetWindow()
-        }
-      })
-    notificationObservers.append(
-      nc.addObserver(
-        forName: .lkCheatsheetEndSearch, object: nil, queue: .main
-      ) { [weak self] _ in
-        guard let self else { return }
-        self.window.makeKeyAndOrderFront(nil)
-      })
   }
 
   deinit {
+    themeTask?.cancel()
     if let commandFMonitor {
       NSEvent.removeMonitor(commandFMonitor)
     }
-    for observer in notificationObservers {
-      NotificationCenter.default.removeObserver(observer)
+  }
+
+  func windowDidResignKey(_ notification: Notification) {
+    guard let resignedWindow = notification.object as? NSWindow,
+      resignedWindow === window || resignedWindow === cheatsheetWindow
+    else { return }
+    DispatchQueue.main.async {
+      guard !self.hasKeyWindow, self.window.isVisible else { return }
+      self.hide()
     }
   }
 
@@ -192,9 +175,7 @@ class Controller {
     switch event.keyCode {
     case KeyHelpers.backspace.rawValue:
       clear()
-      delay(1) {
-        self.positionCheatsheetWindow()
-      }
+      positionCheatsheetWindowAfterLayout()
     case KeyHelpers.escape.rawValue:
       window.resignKey()
     default:
@@ -258,14 +239,7 @@ class Controller {
       window.notFound()
     }
 
-    // Why do we need to wait here?
-    delay(1) {
-      self.positionCheatsheetWindow()
-    }
-  }
-
-  private func shouldRunGroupSequence(_ event: NSEvent) -> Bool {
-    return shouldRunGroupSequenceWithModifiers(event.modifierFlags)
+    positionCheatsheetWindowAfterLayout()
   }
 
   private func shouldRunGroupSequenceWithModifiers(_ modifierFlags: NSEvent.ModifierFlags) -> Bool {
@@ -337,6 +311,13 @@ class Controller {
     return entry.glyph
   }
 
+  /// SwiftUI resizes the cheatsheet on the next layout pass, so repositions after it.
+  private func positionCheatsheetWindowAfterLayout() {
+    delay(1) {
+      self.positionCheatsheetWindow()
+    }
+  }
+
   private func positionCheatsheetWindow() {
     guard let mainWindow = window, let cheatsheet = cheatsheetWindow else {
       return
@@ -354,11 +335,16 @@ class Controller {
     cheatsheetWindow?.orderFront(nil)
   }
 
-  private func beginCheatsheetSearch() {
-    guard window.hasCheatsheet else { return }
+  private func beginCheatsheetSearch() -> Bool {
+    guard window.hasCheatsheet else { return false }
     showCheatsheet()
     cheatsheetWindow.makeKey()
-    NotificationCenter.default.post(name: .lkCheatsheetSearch, object: nil)
+    // Send on the next runloop turn so the cheatsheet view has subscribed
+    // (PassthroughSubject does not replay) on first show.
+    DispatchQueue.main.async {
+      Events.send(.cheatsheetBeginSearch)
+    }
+    return true
   }
 
   private func scheduleCheatsheet() {
@@ -391,7 +377,7 @@ class Controller {
     case .url:
       openURL(action)
     case .command:
-      CommandRunner.run(action.value)
+      CommandRunner.run(action.value, alertHandler: alertHandler)
     case .folder:
       let path: String = (action.value as NSString).expandingTildeInPath
       NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path)
@@ -399,7 +385,7 @@ class Controller {
       // Sticky mode keeps Leader Key visible; inserting would target the palette.
       guard !isSticky else { break }
       delay(150) {
-        TextInserter.insert(action.value)
+        TextInserter.insert(action.value, alertHandler: self.alertHandler)
       }
     default:
       print("\(action.type) unknown")
@@ -442,12 +428,7 @@ class Controller {
   }
 
   private func showAlert(title: String, message: String) {
-    let alert = NSAlert()
-    alert.messageText = title
-    alert.informativeText = message
-    alert.alertStyle = .warning
-    alert.addButton(withTitle: "OK")
-    alert.runModal()
+    alertHandler.showAlert(title: title, message: message)
   }
 }
 

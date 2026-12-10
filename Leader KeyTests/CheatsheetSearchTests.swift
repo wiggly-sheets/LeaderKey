@@ -189,9 +189,38 @@ final class CheatsheetSearchTests: XCTestCase {
     }
     XCTAssertEqual(action.key, "target")
   }
+
+  func testLimitCapsExactResultsWithoutAddingFuzzy() {
+    let actions = (0..<10).map { index in
+      ActionOrGroup.action(
+        Action(key: "a\(index)", type: .command, label: "Alpha", value: ""))
+    }
+    let root = Group(key: nil, actions: actions)
+
+    let results = CheatsheetSearch.results(in: root, query: "alpha", limit: 3)
+
+    XCTAssertEqual(results.compactMap { $0.item.item.key }, ["a0", "a1", "a2"])
+  }
+
+  func testOverlappingTokenHighlightsMergeIntoOneRange() {
+    let root = Group(
+      key: nil,
+      actions: [
+        .action(Action(key: "a", type: .command, label: "abc", value: ""))
+      ])
+
+    let results = CheatsheetSearch.results(in: root, query: "ab abc")
+
+    XCTAssertEqual(results.first?.highlights, [0..<3])
+  }
 }
 
 final class FuzzyMatcherTests: XCTestCase {
+  func testMergedRangesSortsAndCoalescesTouchingRanges() {
+    XCTAssertEqual(FuzzyMatcher.mergedRanges([3..<5, 0..<2, 2..<4]), [0..<5])
+    XCTAssertEqual(FuzzyMatcher.mergedRanges([0..<1, 3..<4]), [0..<1, 3..<4])
+  }
+
   func testSubsequenceMatch() {
     let match = FuzzyMatcher.score("GitHub", query: "ghb")
 

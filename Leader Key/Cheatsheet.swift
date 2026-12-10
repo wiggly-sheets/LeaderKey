@@ -172,10 +172,13 @@ enum Cheatsheet {
   struct CheatsheetView: SwiftUI.View {
     @EnvironmentObject var userState: UserState
     @State private var contentHeight: CGFloat = 0
+    @State private var lastContentHeight: CGFloat = 0
     @State private var query = ""
-    @State private var debouncedQuery = ""
+    @State private var results: [CheatsheetSearch.Result] = []
     @State private var isSearchActive = false
     @State private var selectedIndex = 0
+    @State private var isDebouncing = false
+    @State private var configVersion = 0
     @State private var window: NSWindow?
     @FocusState private var searchFocused: Bool
 
@@ -202,8 +205,9 @@ enum Cheatsheet {
         ? userState.currentGroup!.actions : userState.userConfig.root.actions
     }
 
-    var searchResults: [CheatsheetSearch.Result] {
-      CheatsheetSearch.results(in: userState.userConfig.root, query: debouncedQuery)
+    private struct SearchTaskID: Equatable {
+      let query: String
+      let root: Group
     }
 
     var body: some SwiftUI.View {
@@ -231,12 +235,15 @@ enum Cheatsheet {
                 Cheatsheet.GroupRow(group: group, indent: 0)
               }
             }
-          } else if searchResults.isEmpty {
+          } else if results.isEmpty && !isDebouncing {
             Text("No matches")
               .foregroundStyle(.secondary)
               .padding(.vertical, 8)
+          } else if isDebouncing && results.isEmpty {
+            Color.clear
+              .frame(height: lastContentHeight)
           } else {
-            ForEach(Array(searchResults.enumerated()), id: \.element.id) { index, result in
+            ForEach(Array(results.enumerated()), id: \.element.id) { index, result in
               Cheatsheet.SearchResultRow(
                 result: result,
                 isSelected: index == selectedIndex
@@ -270,25 +277,38 @@ enum Cheatsheet {
         }
       )
       .onPreferenceChange(HeightPreferenceKey.self) { height in
+        if self.isDebouncing && !self.query.isEmpty && self.results.isEmpty { return }
         self.contentHeight = height
+        self.lastContentHeight = height
       }
-      .onReceive(NotificationCenter.default.publisher(for: .lkCheatsheetSearch)) { _ in
-        beginSearch()
-      }
-      .onChange(of: query) { value in
-        selectedIndex = 0
-        if value.count <= 1 || debouncedQuery.isEmpty {
-          debouncedQuery = value
+      .onReceive(Events.shared.publisher) { event in
+        if case .cheatsheetBeginSearch = event {
+          beginSearch()
         }
       }
-      .task(id: query) {
-        guard query.count > 1 else { return }
-        try? await Task.sleep(nanoseconds: 100_000_000)
-        guard !Task.isCancelled else { return }
-        debouncedQuery = query
+      .onReceive(userState.userConfig.objectWillChange) { _ in
+        // userConfig is nested in UserState (not itself observed), so a root
+        // change alone does not invalidate this view. Bump to re-read root
+        // for the search task id below.
+        configVersion &+= 1
       }
-      .onChange(of: searchResults.count) { count in
-        selectedIndex = min(selectedIndex, max(0, count - 1))
+      .task(id: SearchTaskID(query: query, root: userState.userConfig.root)) {
+        selectedIndex = 0
+        results = []
+        isDebouncing = true
+        guard !query.isEmpty else {
+          isDebouncing = false
+          return
+        }
+        if query.count > 1 {
+          try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        // Cancelled (sleep throws CancellationError, swallowed by try?):
+        // the successor task for the new query/root owns results and
+        // isDebouncing, so leave both untouched here.
+        guard !Task.isCancelled else { return }
+        results = CheatsheetSearch.results(in: userState.userConfig.root, query: query)
+        isDebouncing = false
       }
     }
 
@@ -312,7 +332,7 @@ enum Cheatsheet {
               case .up:
                 selectedIndex = max(0, selectedIndex - 1)
               case .down:
-                selectedIndex = min(max(0, searchResults.count - 1), selectedIndex + 1)
+                selectedIndex = min(max(0, results.count - 1), selectedIndex + 1)
               default:
                 break
               }
@@ -340,6 +360,8 @@ enum Cheatsheet {
     }
 
     private func beginSearch() {
+      // Re-read root in case it changed while hidden with a stale query.
+      configVersion &+= 1
       isSearchActive = true
       window?.makeKey()
       DispatchQueue.main.async {
@@ -352,7 +374,7 @@ enum Cheatsheet {
       query = ""
       searchFocused = false
       selectedIndex = 0
-      NotificationCenter.default.post(name: .lkCheatsheetEndSearch, object: nil)
+      Events.send(.cheatsheetEndSearch)
     }
 
     private func handleEscape() {
@@ -364,21 +386,79 @@ enum Cheatsheet {
     }
 
     private func activateSelected() {
-      let results = CheatsheetSearch.results(in: userState.userConfig.root, query: query)
-      guard !query.isEmpty, results.indices.contains(selectedIndex) else { return }
+      guard results.indices.contains(selectedIndex) else { return }
       activate(results[selectedIndex])
     }
 
+    private func normalizedKey(_ key: String?) -> String? {
+      key.map { KeyMaps.text(for: $0) ?? $0 }
+    }
+
+    private func normalizedLabel(_ label: String?) -> String? {
+      label?.isEmpty == true ? nil : label
+    }
+
+    private func normalizedPath(_ path: [String]) -> [String] {
+      path.map { KeyMaps.text(for: $0) ?? $0 }
+    }
+
     private func activate(_ result: CheatsheetSearch.Result) {
+      // Rendered results may predate the latest config publish: the
+      // successor search task clears them only when it starts, so a
+      // tap/Enter in that gap would run a stale or removed action.
+      // Recompute from the current root/query at activation time only
+      // (tap/Enter), not per keystroke.
+      let freshResults = CheatsheetSearch.results(
+        in: userState.userConfig.root, query: query)
+      // uiid is regenerated on every JSON decode (not persisted), so a
+      // reload-while-open misses the id lookup even for an unchanged
+      // action. Durable identity is path + kind + key + label/displayName;
+      // fall back to it only when exactly one fresh result matches.
+      // Ambiguity (zero or multiple matches) fails closed.
+      let fresh: CheatsheetSearch.Result
+      if let byID = freshResults.first(where: { $0.id == result.id }) {
+        fresh = byID
+      } else {
+        // JSON round-trip stores keys in text form (KeyMaps.text) and omits
+        // empty labels, so normalize both sides before comparing.
+        let renderedPath = normalizedPath(result.path)
+        let semanticMatches = freshResults.filter { candidate in
+          guard normalizedPath(candidate.path) == renderedPath else { return false }
+          switch (result.item, candidate.item) {
+          case let (.action(old), .action(new)):
+            return normalizedKey(old.key) == normalizedKey(new.key)
+              && normalizedLabel(old.label) == normalizedLabel(new.label)
+              && old.displayName == new.displayName
+          case let (.group(old), .group(new)):
+            return normalizedKey(old.key) == normalizedKey(new.key)
+              && normalizedLabel(old.label) == normalizedLabel(new.label)
+              && old.displayName == new.displayName
+          default:
+            return false
+          }
+        }
+        guard semanticMatches.count == 1, let match = semanticMatches.first else {
+          // Removed, moved, or ambiguous since render: post no events.
+          // freshResults is current truth (current root + query), so show
+          // it directly; the search task id has no root/query change to
+          // trigger a refill here.
+          results = freshResults
+          selectedIndex = 0
+          isDebouncing = false
+          return
+        }
+        fresh = match
+      }
+
       isSearchActive = false
       query = ""
       searchFocused = false
 
-      switch result.item {
+      switch fresh.item {
       case .action(let action):
-        NotificationCenter.default.post(name: .lkCheatsheetRunAction, object: action)
+        Events.send(.cheatsheetRunAction(action))
       case .group(let group):
-        NotificationCenter.default.post(name: .lkCheatsheetNavigate, object: group)
+        Events.send(.cheatsheetNavigate(group))
       }
     }
 
@@ -413,13 +493,6 @@ enum Cheatsheet {
     cheatsheet.contentViewController = controller
     return cheatsheet
   }
-}
-
-extension Notification.Name {
-  static let lkCheatsheetSearch = Notification.Name("LKCheatsheetSearch")
-  static let lkCheatsheetEndSearch = Notification.Name("LKCheatsheetEndSearch")
-  static let lkCheatsheetRunAction = Notification.Name("LKCheatsheetRunAction")
-  static let lkCheatsheetNavigate = Notification.Name("LKCheatsheetNavigate")
 }
 
 struct CheatsheetView_Previews: PreviewProvider {

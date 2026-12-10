@@ -10,6 +10,12 @@ enum EventKey {
   // Config
   case willReload
   case didReload
+
+  // Cheatsheet
+  case cheatsheetBeginSearch
+  case cheatsheetEndSearch
+  case cheatsheetRunAction(Action)
+  case cheatsheetNavigate(Group)
 }
 
 class Events {

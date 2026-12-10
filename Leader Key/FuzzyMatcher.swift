@@ -1,6 +1,16 @@
 import Foundation
 
 enum FuzzyMatcher {
+  // Scoring weights. Values are pinned by tests and by the ranking users see, so change them
+  // only together with a deliberate ranking change.
+  private static let exactMatchScore = 100  // whole candidate equals the query
+  private static let substringMatchScore = 50  // candidate contains the query
+  private static let wholeCandidateBonus = 100  // one-character candidate matched exactly
+  private static let consecutiveBonus = 10  // per adjacent matched pair
+  private static let maxGapPenalty = 20  // scattered matches stop losing score at this gap
+  private static let wordStartBonus = 8  // match starts a word
+  private static let firstCharacterBonus = 20  // match starts the candidate
+
   static func score(
     _ candidate: String,
     query: String
@@ -16,11 +26,15 @@ enum FuzzyMatcher {
   }
 
   static func normalize(_ text: String) -> String {
-    text.map { character in
-      String(character)
-        .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
-        .lowercased()
-    }.joined()
+    text.map { folded($0) }.joined()
+  }
+
+  /// Folds one character for case- and diacritic-insensitive matching. Folding per character
+  /// keeps normalize() and originalRanges() working from the same unit.
+  private static func folded(_ character: Character) -> String {
+    String(character)
+      .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+      .lowercased()
   }
 
   static func score(
@@ -33,21 +47,26 @@ enum FuzzyMatcher {
 
     if query.count == 1 {
       guard let index = candidate.firstIndex(of: query[0]) else { return nil }
-      var score = 50 + positionalScore(candidate, positions: [index])
-      if candidate.count == 1 { score += 100 }
-      return (score, merge([index]))
+      var score = substringMatchScore + positionalScore(candidate, positions: [index])
+      if candidate.count == 1 { score += wholeCandidateBonus }
+      return (score, ranges(for: [index]))
     }
 
     if candidate == query {
       let positions = Array(0..<query.count)
-      return (100 + positionalScore(candidate, positions: positions), merge(positions))
+      return (
+        exactMatchScore + positionalScore(candidate, positions: positions), ranges(for: positions)
+      )
     }
 
     if let range = normalizedCandidate.range(of: normalizedQuery) {
       let start = normalizedCandidate.distance(
         from: normalizedCandidate.startIndex, to: range.lowerBound)
       let positions = Array(start..<(start + query.count))
-      return (50 + positionalScore(candidate, positions: positions), merge(positions))
+      return (
+        substringMatchScore + positionalScore(candidate, positions: positions),
+        ranges(for: positions)
+      )
     }
 
     var positions: [Int] = []
@@ -61,7 +80,7 @@ enum FuzzyMatcher {
     }
     guard queryIndex == query.count else { return nil }
 
-    return (positionalScore(candidate, positions: positions), merge(positions))
+    return (positionalScore(candidate, positions: positions), ranges(for: positions))
   }
 
   static func originalRanges(
@@ -70,11 +89,12 @@ enum FuzzyMatcher {
   ) -> [Range<String.Index>] {
     guard !normalizedRanges.isEmpty else { return [] }
 
-    let original = Array(text)
+    // Each original character owns one entry per normalized character it folded into, so a
+    // normalized index maps straight back to the character the user actually typed.
     var indexMap: [Int] = []
-    for (index, character) in original.enumerated() {
-      let foldedCount = normalize(String(character)).count
-      indexMap.append(contentsOf: repeatElement(index, count: foldedCount))
+    indexMap.reserveCapacity(text.count)
+    for (index, character) in text.enumerated() {
+      indexMap.append(contentsOf: repeatElement(index, count: folded(character).count))
     }
 
     var ranges: [Range<String.Index>] = []
@@ -89,9 +109,14 @@ enum FuzzyMatcher {
       ranges.append(start..<end)
     }
 
-    ranges.sort { $0.lowerBound < $1.lowerBound }
-    var merged: [Range<String.Index>] = []
-    for range in ranges {
+    return mergedRanges(ranges)
+  }
+
+  /// Sorts and coalesces overlapping or touching ranges. The single merge used by scoring,
+  /// cheatsheet highlights and original-index mapping.
+  static func mergedRanges<Bound: Comparable>(_ ranges: [Range<Bound>]) -> [Range<Bound>] {
+    var merged: [Range<Bound>] = []
+    for range in ranges.sorted(by: { $0.lowerBound < $1.lowerBound }) {
       if let last = merged.last, range.lowerBound <= last.upperBound {
         merged[merged.count - 1] = last.lowerBound..<max(last.upperBound, range.upperBound)
       } else {
@@ -107,16 +132,16 @@ enum FuzzyMatcher {
       if matchIndex > 0 {
         let gap = position - positions[matchIndex - 1] - 1
         if gap == 0 {
-          score += 10
+          score += consecutiveBonus
         } else {
-          score -= min(gap, 20)
+          score -= min(gap, maxGapPenalty)
         }
       }
       if position == 0 || isSeparator(candidate[position - 1]) {
-        score += 8
+        score += wordStartBonus
       }
     }
-    if positions.first == 0 { score += 20 }
+    if positions.first == 0 { score += firstCharacterBonus }
     return score
   }
 
@@ -124,15 +149,7 @@ enum FuzzyMatcher {
     !character.isLetter && !character.isNumber
   }
 
-  private static func merge(_ positions: [Int]) -> [Range<Int>] {
-    var ranges: [Range<Int>] = []
-    for position in positions {
-      if let last = ranges.last, last.upperBound == position {
-        ranges[ranges.count - 1] = last.lowerBound..<(position + 1)
-      } else {
-        ranges.append(position..<(position + 1))
-      }
-    }
-    return ranges
+  private static func ranges(for positions: [Int]) -> [Range<Int>] {
+    mergedRanges(positions.map { $0..<($0 + 1) })
   }
 }

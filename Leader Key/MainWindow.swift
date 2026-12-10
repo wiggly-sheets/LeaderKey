@@ -20,7 +20,7 @@ class PanelWindow: NSPanel {
   }
 }
 
-class MainWindow: PanelWindow, NSWindowDelegate {
+class MainWindow: PanelWindow {
   override var acceptsFirstResponder: Bool { return true }
   override var canBecomeKey: Bool { return true }
   override var canBecomeMain: Bool { return true }
@@ -38,14 +38,6 @@ class MainWindow: PanelWindow, NSWindowDelegate {
   init(controller: Controller, contentRect: NSRect) {
     self.controller = controller
     super.init(contentRect: contentRect)
-    delegate = self
-  }
-
-  func windowDidResignKey(_ notification: Notification) {
-    DispatchQueue.main.async {
-      guard !self.controller.hasKeyWindow, self.isVisible else { return }
-      self.controller.hide()
-    }
   }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
