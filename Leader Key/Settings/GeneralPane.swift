@@ -103,29 +103,53 @@ struct GeneralPane: View {
       }
 
       Settings.Section(title: "Material") {
-        Picker("Material", selection: $backgroundStyle) {
-          ForEach(BackgroundStyle.allCases.filter(\.isAvailable), id: \.self) { value in
-            Text(value.description).tag(value)
-          }
-        }.frame(maxWidth: 170).labelsHidden()
+        VStack(alignment: .leading, spacing: 8) {
+          Picker(
+            "Material",
+            selection: Binding(
+              get: {
+                BackgroundStyle.available.contains(backgroundStyle) ? backgroundStyle : .classic
+              },
+              set: { backgroundStyle = $0 }))
+          {
+            ForEach(BackgroundStyle.available, id: \.self) { value in
+              Text(value.description).tag(value)
+            }
+          }.frame(maxWidth: 170).labelsHidden()
+
+          Text(
+            "Applies to Mystery Box, Breadcrumbs, Mini, Cheater and the cheatsheet. For The Horde draws its own artwork, so it ignores this setting."
+          )
+          .font(.caption)
+          .foregroundStyle(.secondary)
+        }
       }
 
       Settings.Section(title: "Tint") {
-        if #available(macOS 26.0, *), backgroundStyle != .classic {
-          HStack(spacing: 8) {
-            ColorPicker(
-              "Tint color", selection: $glassTintColor, supportsOpacity: true
-            )
-            .labelsHidden()
+        VStack(alignment: .leading, spacing: 8) {
+          if backgroundStyle.resolved == .classic {
+            Text("Requires Liquid Glass")
+              .foregroundStyle(.secondary)
+          } else {
+            HStack(spacing: 8) {
+              ColorPicker(
+                "Tint color", selection: $glassTintColor, supportsOpacity: true
+              )
+              .labelsHidden()
 
-            Button("None") {
-              glassTintColor = .clear
+              // Stored value .clear is what ThemeBackground reads as "no tint".
+              Button("None") {
+                glassTintColor = .clear
+              }
+              .buttonStyle(.link)
             }
-            .buttonStyle(.link)
           }
-        } else {
-          Text("Requires Liquid Glass")
-            .foregroundStyle(.secondary)
+
+          Text(
+            "Tints Mystery Box, Breadcrumbs, Mini, Cheater and the cheatsheet. For The Horde ignores tint."
+          )
+          .font(.caption)
+          .foregroundStyle(.secondary)
         }
       }
 

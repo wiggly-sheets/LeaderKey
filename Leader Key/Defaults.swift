@@ -65,10 +65,16 @@ enum BackgroundStyle: String, Defaults.Serializable, CaseIterable, Identifiable 
     }
   }
 
-  var isAvailable: Bool {
-    if self == .classic { return true }
-    if #available(macOS 26.0, *) { return true }
-    return false
+  /// The style that actually draws on this system: Liquid Glass needs macOS 26, so older
+  /// systems fall back to `.classic`. Single place that decides style availability.
+  var resolved: BackgroundStyle {
+    if #available(macOS 26.0, *) { return self }
+    return .classic
+  }
+
+  /// Styles Settings offers on this system.
+  static var available: [BackgroundStyle] {
+    allCases.filter { $0.resolved == $0 }
   }
 }
 

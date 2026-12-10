@@ -1,8 +1,8 @@
 import SwiftUI
 
+/// Draws its own artwork card on a transparent window, so it opts out of `ThemeBackground`
+/// (Material and Tint settings in Settings do not apply to this theme).
 enum ForTheHorde {
-  static let size: CGFloat = 250
-  static let duration: CGFloat = 0.15
   static let rotationDuration: CGFloat = 0.3  // Slightly longer for rotation to complete
 
   class Window: MainWindow {

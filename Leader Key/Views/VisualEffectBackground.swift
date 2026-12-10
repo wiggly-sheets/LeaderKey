@@ -28,10 +28,32 @@ struct ThemeBackground: View {
   var cornerRadius: CGFloat = 15
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-    if #available(macOS 26.0, *), style != .classic {
-      let glass = (style == .glassClear ? Glass.clear : Glass.regular).tint(
-        tint == .clear ? nil : tint)
+    if style.resolved == .classic {
+      VisualEffectView(material: .hudWindow, blendingMode: .behindWindow)
+    } else {
+      GlassBackground(
+        style: style.resolved,
+        tint: resolvedTint,
+        shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+    }
+  }
+
+  /// Single interpretation point for the tint: `.clear` is the stored "no tint" value.
+  private var resolvedTint: Color? {
+    tint == .clear ? nil : tint
+  }
+}
+
+/// Draws Liquid Glass. Reached only when `BackgroundStyle.resolved` picks a glass style,
+/// which needs macOS 26; the availability check here is the SDK gate for `Glass` itself.
+private struct GlassBackground: View {
+  let style: BackgroundStyle
+  let tint: Color?
+  let shape: RoundedRectangle
+
+  var body: some View {
+    if #available(macOS 26.0, *) {
+      let glass = (style == .glassClear ? Glass.clear : Glass.regular).tint(tint)
       Color.clear.glassEffect(glass, in: shape)
     } else {
       VisualEffectView(material: .hudWindow, blendingMode: .behindWindow)

@@ -133,37 +133,51 @@ struct KeyListenerView: NSViewRepresentable {
 
 @MainActor
 enum ShortcutDisplay {
+  private static let hyperModifiers: NSEvent.ModifierFlags = [
+    .control, .option, .shift, .command,
+  ]
+
   static func text(
     for shortcut: KeyboardShortcuts.Shortcut?,
     showHyperKeySymbol: Bool
   ) -> String {
     guard let shortcut else { return "" }
+    guard showHyperKeySymbol, shortcut.modifiers.contains(hyperModifiers),
+      let key = keyText(for: shortcut)
+    else { return shortcut.description }
 
-    let text = shortcut.description
-    guard showHyperKeySymbol,
-      shortcut.modifiers.contains([.control, .option, .shift, .command])
-    else { return text }
-
-    let key =
-      text
-      .replacingOccurrences(of: "⌃", with: "")
-      .replacingOccurrences(of: "⌥", with: "")
-      .replacingOccurrences(of: "⇧", with: "")
-      .replacingOccurrences(of: "⌘", with: "")
-    guard !key.isEmpty else { return text }
-
-    let keyText = key.count == 1 ? key.lowercased() : key
-    return "✦ + \(keyText)"
+    return "✦ + \(key)"
   }
 
-  static func text(for shortcut: KeyboardShortcuts.Shortcut?) -> String {
-    text(for: shortcut, showHyperKeySymbol: Defaults[.showHyperKeySymbol])
+  /// Key label alone, from the shortcut's structured fields, without modifier glyphs.
+  /// `nil` for keys AppKit reports as function-key scalars (F1…), keypad keys, and
+  /// control keys (Return, Tab, Escape, Delete equivalents are control scalars, or
+  /// symbol scalars like ↩/⇥ on newer AppKit), where only the full `description` is readable.
+  private static func keyText(for shortcut: KeyboardShortcuts.Shortcut) -> String? {
+    guard let equivalent = shortcut.nsMenuItemKeyEquivalent,
+      equivalent.unicodeScalars.count == 1,
+      let scalar = equivalent.unicodeScalars.first,
+      scalar.value >= 0x20,
+      !(0x7F...0x9F).contains(scalar.value),
+      !(0x2190...0x21FF).contains(scalar.value),
+      !(0xF700...0xF8FF).contains(scalar.value)
+    else { return nil }
+
+    return equivalent.lowercased()
   }
 }
 
 final class ShortcutRecorderView: NSView {
-  private let name: KeyboardShortcuts.Name
-  private var recorder: KeyboardShortcuts.RecorderCocoa!
+  var name: KeyboardShortcuts.Name {
+    didSet {
+      if oldValue != name { installRecorder() }
+    }
+  }
+
+  /// Latest change callback; read on every recorder event so SwiftUI updates need no rebuild.
+  var onChange: ((KeyboardShortcuts.Shortcut?) -> Void)?
+
+  private var recorder: KeyboardShortcuts.RecorderCocoa?
   private var displayCancellable: AnyCancellable?
 
   init(
@@ -171,20 +185,10 @@ final class ShortcutRecorderView: NSView {
     onChange: ((KeyboardShortcuts.Shortcut?) -> Void)? = nil
   ) {
     self.name = name
+    self.onChange = onChange
     super.init(frame: .zero)
 
-    recorder = KeyboardShortcuts.RecorderCocoa(for: name) { [weak self] shortcut in
-      onChange?(shortcut)
-      self?.refreshDisplay()
-    }
-    recorder.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(recorder)
-    NSLayoutConstraint.activate([
-      recorder.leadingAnchor.constraint(equalTo: leadingAnchor),
-      recorder.trailingAnchor.constraint(equalTo: trailingAnchor),
-      recorder.topAnchor.constraint(equalTo: topAnchor),
-      recorder.bottomAnchor.constraint(equalTo: bottomAnchor),
-    ])
+    installRecorder()
 
     displayCancellable = Defaults.publisher(.showHyperKeySymbol).sink { [weak self] _ in
       self?.refreshDisplay()
@@ -198,14 +202,33 @@ final class ShortcutRecorderView: NSView {
   }
 
   override var intrinsicContentSize: NSSize {
-    recorder.intrinsicContentSize
+    recorder?.intrinsicContentSize ?? .zero
+  }
+
+  private func installRecorder() {
+    recorder?.removeFromSuperview()
+
+    let recorder = KeyboardShortcuts.RecorderCocoa(for: name) { [weak self] shortcut in
+      self?.onChange?(shortcut)
+      self?.refreshDisplay()
+    }
+    recorder.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(recorder)
+    NSLayoutConstraint.activate([
+      recorder.leadingAnchor.constraint(equalTo: leadingAnchor),
+      recorder.trailingAnchor.constraint(equalTo: trailingAnchor),
+      recorder.topAnchor.constraint(equalTo: topAnchor),
+      recorder.bottomAnchor.constraint(equalTo: bottomAnchor),
+    ])
+    self.recorder = recorder
   }
 
   private func refreshDisplay() {
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
-      self.recorder.stringValue = ShortcutDisplay.text(
-        for: KeyboardShortcuts.getShortcut(for: self.name))
+      self.recorder?.stringValue = ShortcutDisplay.text(
+        for: KeyboardShortcuts.getShortcut(for: self.name),
+        showHyperKeySymbol: Defaults[.showHyperKeySymbol])
     }
   }
 }
@@ -218,7 +241,10 @@ struct ShortcutRecorder: NSViewRepresentable {
     ShortcutRecorderView(name: name, onChange: onChange)
   }
 
-  func updateNSView(_ nsView: ShortcutRecorderView, context: Context) {}
+  func updateNSView(_ nsView: ShortcutRecorderView, context: Context) {
+    nsView.name = name
+    nsView.onChange = onChange
+  }
 }
 
 #Preview {
