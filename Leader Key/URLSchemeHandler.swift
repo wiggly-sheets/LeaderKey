@@ -1,3 +1,4 @@
+import Defaults
 import Foundation
 import os
 
@@ -16,6 +17,9 @@ enum URLSchemeAction: Equatable {
 }
 
 class URLSchemeHandler {
+  /// Single URL automation setting read by every `leaderkey://` gate.
+  static var automationEnabled: Bool { Defaults[.urlSchemeAutomationEnabled] }
+
   static func parse(_ url: URL) -> URLSchemeAction {
     guard url.scheme == "leaderkey" else {
       return .invalid
@@ -66,20 +70,30 @@ extension URLSchemeAction {
     subsystem: Bundle.main.bundleIdentifier ?? "LeaderKey",
     category: "LeaderKey.URLScheme")
 
-  func resolvedAction(in root: Group, automationEnabled: Bool) -> Action? {
-    guard automationEnabled, case .run(let name) = self else { return nil }
+  /// Whether this request may proceed under the current automation setting.
+  /// Only requests that can run configured actions need the toggle; UI-only
+  /// navigation (`execute=false`) runs nothing.
+  func isPermitted(automationEnabled: Bool) -> Bool {
+    switch self {
+    case .run, .navigate(_, true): return automationEnabled
+    default: return true
+    }
+  }
 
-    guard let action = root.firstAction(label: name) else {
+  func resolvedAction(in root: Group) -> Action? {
+    guard case .run(let name) = self else { return nil }
+
+    let matches = root.actions(label: name)
+    switch matches.count {
+    case 0:
       Self.logger.info("No action named \(name, privacy: .public)")
       return nil
-    }
-
-    guard !root.hasDuplicateActionLabel(name) else {
+    case 1:
+      Self.logger.info("Resolved action named \(name, privacy: .public)")
+      return matches[0]
+    default:
       Self.logger.info("Multiple actions named \(name, privacy: .public)")
       return nil
     }
-
-    Self.logger.info("Resolved action named \(name, privacy: .public)")
-    return action
   }
 }

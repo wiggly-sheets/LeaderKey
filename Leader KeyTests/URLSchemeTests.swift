@@ -111,43 +111,44 @@ final class URLSchemeTests: XCTestCase {
   }
 
   func testResolvesNestedUniqueLabel() {
-    let root = makeRoot()
-    let action = URLSchemeAction.run(name: "Nested").resolvedAction(
-      in: root, automationEnabled: true)
+    let action = URLSchemeAction.run(name: "Nested").resolvedAction(in: makeRoot())
 
     XCTAssertEqual(action?.key, "s")
   }
 
   func testRejectsDuplicateLabel() {
-    let root = makeRoot()
-    let action = URLSchemeAction.run(name: "Duplicate").resolvedAction(
-      in: root, automationEnabled: true)
+    let action = URLSchemeAction.run(name: "Duplicate").resolvedAction(in: makeRoot())
 
     XCTAssertNil(action)
   }
 
   func testRejectsMissingLabel() {
-    let root = makeRoot()
-    let action = URLSchemeAction.run(name: "Missing").resolvedAction(
-      in: root, automationEnabled: true)
+    let action = URLSchemeAction.run(name: "Missing").resolvedAction(in: makeRoot())
 
     XCTAssertNil(action)
   }
 
   func testRejectsGroupLabel() {
-    let root = makeRoot()
-    let action = URLSchemeAction.run(name: "Outer").resolvedAction(
-      in: root, automationEnabled: true)
+    let action = URLSchemeAction.run(name: "Outer").resolvedAction(in: makeRoot())
 
     XCTAssertNil(action)
   }
 
-  func testAutomationGate() {
-    let root = makeRoot()
-    let action = URLSchemeAction.run(name: "Reply").resolvedAction(
-      in: root, automationEnabled: false)
+  func testRunGateFollowsAutomationSetting() {
+    let run = URLSchemeAction.run(name: "Reply")
 
-    XCTAssertNil(action)
+    XCTAssertTrue(run.isPermitted(automationEnabled: true))
+    XCTAssertFalse(run.isPermitted(automationEnabled: false))
+  }
+
+  func testNavigateGateOnlyBlocksExecutingKeys() {
+    let executing = URLSchemeAction.navigate(keys: ["a"], execute: true)
+    let uiOnly = URLSchemeAction.navigate(keys: ["a"], execute: false)
+
+    XCTAssertFalse(executing.isPermitted(automationEnabled: false))
+    XCTAssertTrue(executing.isPermitted(automationEnabled: true))
+    XCTAssertTrue(uiOnly.isPermitted(automationEnabled: false))
+    XCTAssertTrue(URLSchemeAction.show.isPermitted(automationEnabled: false))
   }
 
   private func makeRoot() -> Group {
