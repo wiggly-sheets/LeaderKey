@@ -50,6 +50,8 @@ class ActionCellView: NSTableCellView, NSWindowDelegate {
     keyButton.controlSize = .regular
     keyButton.widthAnchor.constraint(equalToConstant: Layout.keyWidth).isActive = true
     keyButton.wantsLayer = true
+    keyButton.setAccessibilityLabel("Shortcut key")
+    keyButton.toolTip = "Choose a shortcut key"
     typePopup.addItems(withTitles: Type.actionTypes.map(\.displayName))
     typePopup.controlSize = .regular
     typePopup.widthAnchor.constraint(equalToConstant: Layout.typeWidth).isActive = true
@@ -66,11 +68,15 @@ class ActionCellView: NSTableCellView, NSWindowDelegate {
     moreBtn.controlSize = .regular
     moreBtn.image = NSImage(systemSymbolName: "ellipsis.circle", accessibilityDescription: nil)
     moreBtn.widthAnchor.constraint(equalToConstant: 30).isActive = true
+    moreBtn.setAccessibilityLabel("More actions")
+    moreBtn.toolTip = "More actions"
     iconButton.bezelStyle = .rounded
     iconButton.controlSize = .regular
     iconButton.imagePosition = .imageOnly
     iconButton.imageScaling = .scaleProportionallyDown
     iconButton.widthAnchor.constraint(equalToConstant: Layout.iconButtonWidth).isActive = true
+    iconButton.setAccessibilityLabel("Choose icon")
+    iconButton.toolTip = "Choose icon"
 
     for view in [keyButton, typePopup, iconButton, labelButton, moreBtn] {
       view.makeRigid()
@@ -97,7 +103,7 @@ class ActionCellView: NSTableCellView, NSWindowDelegate {
     labelButton.targetClosure { [weak self] in
       guard let self else { return }
       self.promptText(
-        title: "Label", initial: self.currentAction()?.label ?? "", alertHandler: self.alertHandler
+        anchor: labelButton, title: "Label", initial: currentAction()?.label ?? ""
       ) { text in
         guard var a = self.currentAction() else { return }
         a.label = text.isEmpty ? nil : text
@@ -154,6 +160,7 @@ class ActionCellView: NSTableCellView, NSWindowDelegate {
 
   private func updateValidationStyle(_ error: ValidationErrorType?) {
     updateRowBackground(error)
+    toolTip = error?.message
 
     // Don't override blue background when listening for keys
     guard keyMonitor == nil else { return }
@@ -204,7 +211,7 @@ class ActionCellView: NSTableCellView, NSWindowDelegate {
       edit.targetClosure { [weak self] in
         guard let self else { return }
         self.promptText(
-          title: promptTitle, initial: action.value, alertHandler: self.alertHandler
+          anchor: edit, title: promptTitle, initial: action.value
         ) { text in
           guard var a = self.currentAction() else { return }
           a.value = text
@@ -322,12 +329,10 @@ class ActionCellView: NSTableCellView, NSWindowDelegate {
   }
 
   private func promptText(
-    title: String, initial: String, alertHandler: AlertHandler,
+    anchor: NSView, title: String, initial: String,
     onOK: @escaping (String) -> Void
   ) {
-    if let text = alertHandler.showTextPrompt(title: title, initial: initial) {
-      onOK(text)
-    }
+    anchor.presentTextPrompt(title: title, initial: initial, onCommit: onOK)
   }
 
   // MARK: Key capture logic (replicates SwiftUI KeyButton UX)
@@ -336,7 +341,9 @@ class ActionCellView: NSTableCellView, NSWindowDelegate {
     guard keyMonitor == nil else { return }
     keyButton.title = ""
 
-    // Change button to highlighted blue style
+    // Highlighted blue style. White on fixed systemBlue passes contrast in
+    // both appearances; this is not a user accent, so the on-accent rule
+    // for accents does not apply (documented in docs/DESIGN.md).
     keyButton.contentTintColor = NSColor.white
     keyButton.bezelColor = NSColor.systemBlue
 
@@ -478,11 +485,15 @@ class GroupCellView: NSTableCellView, NSWindowDelegate {
     keyButton.controlSize = .regular
     keyButton.widthAnchor.constraint(equalToConstant: Layout.keyWidth).isActive = true
     keyButton.wantsLayer = true
+    keyButton.setAccessibilityLabel("Shortcut key")
+    keyButton.toolTip = "Choose a shortcut key"
     iconButton.bezelStyle = .rounded
     iconButton.controlSize = .regular
     iconButton.imagePosition = .imageOnly
     iconButton.imageScaling = .scaleProportionallyDown
     iconButton.widthAnchor.constraint(equalToConstant: Layout.iconButtonWidth).isActive = true
+    iconButton.setAccessibilityLabel("Choose icon")
+    iconButton.toolTip = "Choose icon"
     labelButton.bezelStyle = .rounded
     labelButton.controlSize = .regular
 
@@ -494,10 +505,14 @@ class GroupCellView: NSTableCellView, NSWindowDelegate {
     addGroupBtn.bezelStyle = .rounded
     addGroupBtn.controlSize = .regular
     addGroupBtn.widthAnchor.constraint(greaterThanOrEqualToConstant: 80).isActive = true
+    addActionBtn.toolTip = "Add an action to this group"
+    addGroupBtn.toolTip = "Add a group to this group"
     moreBtn.bezelStyle = .rounded
     moreBtn.controlSize = .regular
     moreBtn.image = NSImage(systemSymbolName: "ellipsis.circle", accessibilityDescription: nil)
     moreBtn.widthAnchor.constraint(equalToConstant: 30).isActive = true
+    moreBtn.setAccessibilityLabel("More actions")
+    moreBtn.toolTip = "More actions"
 
     let spacer2 = NSView()
 
@@ -535,11 +550,13 @@ class GroupCellView: NSTableCellView, NSWindowDelegate {
     keyButton.targetClosure { [weak self] in self?.beginKeyCapture() }
     iconButton.targetClosure { [weak self] in self?.showIconMenu(anchor: self?.iconButton) }
     labelButton.targetClosure { [weak self] in
-      self?.prompt(title: "Label", initial: self?.currentGroup()?.label ?? "") { text in
-        guard var g = self?.currentGroup() else { return }
+      guard let self else { return }
+      self.prompt(anchor: labelButton, title: "Label", initial: currentGroup()?.label ?? "") {
+        text in
+        guard var g = self.currentGroup() else { return }
         g.label = text.isEmpty ? nil : text
-        self?.onChange?(.group(g))
-        self?.updateButtons(for: g)
+        self.onChange?(.group(g))
+        self.updateButtons(for: g)
       }
     }
     addActionBtn.targetClosure { [weak self] in self?.onAddAction?() }
@@ -586,6 +603,7 @@ class GroupCellView: NSTableCellView, NSWindowDelegate {
 
   private func updateValidationStyle(_ error: ValidationErrorType?) {
     updateRowBackground(error)
+    toolTip = error?.message
 
     // Don't override blue background when listening for keys
     guard keyMonitor == nil else { return }
@@ -651,10 +669,10 @@ class GroupCellView: NSTableCellView, NSWindowDelegate {
     if case .group(let g) = node?.kind { return g } else { return nil }
   }
 
-  private func prompt(title: String, initial: String?, onOK: @escaping (String) -> Void) {
-    if let text = alertHandler.showTextPrompt(title: title, initial: initial ?? "") {
-      onOK(text)
-    }
+  private func prompt(
+    anchor: NSView, title: String, initial: String?, onOK: @escaping (String) -> Void
+  ) {
+    anchor.presentTextPrompt(title: title, initial: initial ?? "", onCommit: onOK)
   }
 
   // MARK: Key capture (group)
@@ -663,7 +681,9 @@ class GroupCellView: NSTableCellView, NSWindowDelegate {
     guard keyMonitor == nil else { return }
     keyButton.title = ""
 
-    // Change button to highlighted blue style
+    // Highlighted blue style. White on fixed systemBlue passes contrast in
+    // both appearances; this is not a user accent, so the on-accent rule
+    // for accents does not apply (documented in docs/DESIGN.md).
     keyButton.contentTintColor = NSColor.white
     keyButton.bezelColor = NSColor.systemBlue
 
@@ -912,6 +932,98 @@ extension GroupCellView {
     symbolWindow = nil
     symbolParent = nil
     return true
+  }
+}
+
+// MARK: - Inline text prompt popover (replaces modal alert prompts)
+
+private var textPromptPresenterAssociationKey: UInt8 = 0
+
+extension NSView {
+  fileprivate func presentTextPrompt(
+    title: String, initial: String, onCommit: @escaping (String) -> Void
+  ) {
+    _ = TextPromptPresenter(anchor: self, title: title, initial: initial, onCommit: onCommit)
+  }
+}
+
+private final class TextPromptPresenter: NSObject, NSTextFieldDelegate, NSPopoverDelegate {
+  private let popover = NSPopover()
+  private let field = NSTextField()
+  private weak var anchor: NSView?
+  private var onCommit: ((String) -> Void)?
+  private var finished = false
+
+  init(anchor: NSView, title: String, initial: String, onCommit: @escaping (String) -> Void) {
+    self.anchor = anchor
+    self.onCommit = onCommit
+    super.init()
+
+    let content = NSView(frame: NSRect(x: 0, y: 0, width: 248, height: 92))
+    let label = NSTextField(labelWithString: title)
+    label.frame = NSRect(x: 12, y: 64, width: 224, height: 20)
+    content.addSubview(label)
+
+    field.stringValue = initial
+    field.delegate = self
+    field.frame = NSRect(x: 12, y: 36, width: 224, height: 24)
+    content.addSubview(field)
+
+    let cancel = NSButton(title: "Cancel", target: self, action: #selector(cancelPrompt))
+    cancel.frame = NSRect(x: 84, y: 6, width: 72, height: 24)
+    content.addSubview(cancel)
+
+    let ok = NSButton(title: "OK", target: self, action: #selector(commitPrompt))
+    ok.keyEquivalent = "\r"
+    ok.frame = NSRect(x: 164, y: 6, width: 72, height: 24)
+    content.addSubview(ok)
+
+    let controller = NSViewController()
+    controller.view = content
+    popover.contentViewController = controller
+    popover.behavior = .transient
+    popover.animates = false
+    popover.delegate = self
+
+    // The anchor retains this presenter while the popover is open.
+    objc_setAssociatedObject(
+      anchor, &textPromptPresenterAssociationKey, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+    anchor.window?.makeFirstResponder(field)
+    field.selectText(nil)
+  }
+
+  @objc private func commitPrompt() { finish(field.stringValue) }
+
+  @objc private func cancelPrompt() { finish(nil) }
+
+  private func finish(_ value: String?) {
+    guard !finished else { return }
+    finished = true
+    popover.close()
+    if let anchor {
+      objc_setAssociatedObject(
+        anchor, &textPromptPresenterAssociationKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+    let commit = onCommit
+    onCommit = nil
+    if let value { commit?(value) }
+  }
+
+  func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+    if selector == #selector(NSResponder.insertNewline(_:)) {
+      commitPrompt()
+      return true
+    }
+    if selector == #selector(NSResponder.cancelOperation(_:)) {
+      cancelPrompt()
+      return true
+    }
+    return false
+  }
+
+  func popoverWillClose(_ notification: Notification) {
+    finish(nil)
   }
 }
 

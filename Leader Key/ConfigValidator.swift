@@ -15,6 +15,18 @@ enum ValidationErrorType {
   case emptyKey
   case nonSingleCharacterKey
   case duplicateKey
+
+  /// Short reason shown as a tooltip on the offending editor row.
+  var message: String {
+    switch self {
+    case .emptyKey:
+      return "Key is missing"
+    case .nonSingleCharacterKey:
+      return "Key must be a single character or a valid key name"
+    case .duplicateKey:
+      return "Multiple actions for the same key"
+    }
+  }
 }
 
 class ConfigValidator {

@@ -48,7 +48,7 @@ struct ConfigOutlineEditorView: NSViewRepresentable {
 // MARK: - Controller
 
 private class OutlineController: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
-  let outline = NSOutlineView()
+  let outline = ConfigOutlineView()
   private let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("main"))
   private let actionID = NSUserInterfaceItemIdentifier("ActionCell")
   private let groupID = NSUserInterfaceItemIdentifier("GroupCell")
@@ -73,6 +73,8 @@ private class OutlineController: NSObject, NSOutlineViewDataSource, NSOutlineVie
   private var validationCancellable: AnyCancellable?
   /// Flags the next render call to skip a full reload because we already mutated `rootNode` locally.
   private var skipNextRender = false
+  /// Last root handed to the binding; Undo snapshots diff against it.
+  private var undoBaseline: Group?
 
   override init() {
     super.init()
@@ -81,12 +83,15 @@ private class OutlineController: NSObject, NSOutlineViewDataSource, NSOutlineVie
     outline.usesAlternatingRowBackgroundColors = false
     outline.style = .sourceList
     outline.allowsColumnReordering = false
-    outline.allowsMultipleSelection = false
+    outline.allowsMultipleSelection = true
     outline.intercellSpacing = NSSize(width: 0, height: 4)  // add spacing between rows
     outline.addTableColumn(column)
     outline.outlineTableColumn = column
     outline.delegate = self
     outline.dataSource = self
+    outline.contextMenuProvider = { [weak self] node in
+      self?.makeContextMenu(for: node)
+    }
     outline.registerForDraggedTypes([dragType])
     outline.setDraggingSourceOperationMask(.move, forLocal: true)
 
@@ -125,9 +130,10 @@ private class OutlineController: NSObject, NSOutlineViewDataSource, NSOutlineVie
     }
 
     if let last = lastRenderedRoot, last == root { return }
-    // Capture current expansions by IDs for stability across reorder/sort
+    undoBaseline = root
+    // Capture expansions by stable uiid (survives rebuilds this session)
+    // and load persisted index paths (survive relaunch).
     let expandedIDs = collectExpandedIDs()
-    // Also load persisted paths (for fresh launches)
     let savedPaths = loadExpandedState() ?? Set<String>()
 
     // Save scroll position before reload
@@ -136,11 +142,9 @@ private class OutlineController: NSObject, NSOutlineViewDataSource, NSOutlineVie
     rootNode = EditorNode.from(group: root)
     outline.reloadData()
 
-    if !savedPaths.isEmpty {
-      restoreExpandedState(savedPaths)
-    } else if !expandedIDs.isEmpty {
-      restoreExpandedByIDs(expandedIDs)
-    } else if !didApplyInitialExpansion {
+    restoreExpandedByIDs(expandedIDs)
+    restoreExpandedState(savedPaths)
+    if expandedIDs.isEmpty && savedPaths.isEmpty && !didApplyInitialExpansion {
       outline.expandItem(nil, expandChildren: true)
     }
     didApplyInitialExpansion = true
@@ -190,16 +194,10 @@ private class OutlineController: NSObject, NSOutlineViewDataSource, NSOutlineVie
           self.propagateRootChange()
         },
         onDelete: { [weak self] in
-          guard let self = self else { return }
-          node.deleteFromParent()
-          outlineView.reloadData()
-          self.propagateRootChange()
+          self?.deleteNodes([node])
         },
         onDuplicate: { [weak self] in
-          guard let self = self else { return }
-          node.duplicateInParent()
-          outlineView.reloadData()
-          self.propagateRootChange()
+          self?.duplicateNodes([node])
         },
         onAddAction: { [weak self] in
           guard let self else { return }
@@ -208,7 +206,7 @@ private class OutlineController: NSObject, NSOutlineViewDataSource, NSOutlineVie
           outlineView.reloadData()
           outlineView.expandItem(node)
           self.saveCurrentExpandedState()
-          self.propagateRootChange()
+          self.propagateRootChange(actionName: "Add Action")
         },
         onAddGroup: { [weak self] in
           guard let self else { return }
@@ -216,7 +214,7 @@ private class OutlineController: NSObject, NSOutlineViewDataSource, NSOutlineVie
           outlineView.reloadData()
           outlineView.expandItem(node)
           self.saveCurrentExpandedState()
-          self.propagateRootChange()
+          self.propagateRootChange(actionName: "Add Group")
         })
       return cell
     } else {
@@ -289,10 +287,184 @@ private class OutlineController: NSObject, NSOutlineViewDataSource, NSOutlineVie
     }
   }
 
-  private func propagateRootChange() {
-    // The SwiftUI binding will call back into `render` immediately; skip that pass so the outline keeps its current expansion state.
+  private func propagateRootChange(actionName: String = "Edit Config") {
+    let newRoot = rootNode.toGroup()
+    if let baseline = undoBaseline, baseline != newRoot {
+      registerUndo(previous: baseline, next: newRoot, actionName: actionName)
+    }
+    undoBaseline = newRoot
+    // The SwiftUI binding will call back into render immediately; skip that pass so the outline keeps its current expansion state.
     skipNextRender = true
-    onChange?(rootNode.toGroup())
+    onChange?(newRoot)
+  }
+
+  private func registerUndo(previous: Group, next: Group, actionName: String) {
+    guard let undoManager = outline.window?.undoManager else { return }
+    undoManager.setActionName(actionName)
+    undoManager.registerUndo(withTarget: self) { [weak self] _ in
+      self?.restoreFromUndo(previous, redoTo: next, actionName: actionName)
+    }
+  }
+
+  private func restoreFromUndo(_ group: Group, redoTo next: Group, actionName: String) {
+    let expanded = collectExpandedIDs()
+    let paths = collectExpandedPaths()
+    rootNode = EditorNode.from(group: group)
+    outline.reloadData()
+    restoreExpandedByIDs(expanded)
+    restoreExpandedState(paths)
+    undoBaseline = group
+    // The SwiftUI binding will call back into render; skip that pass.
+    skipNextRender = true
+    onChange?(group)
+    // Registering during Undo puts this on the Redo stack, and vice versa.
+    if let undoManager = outline.window?.undoManager {
+      undoManager.setActionName(actionName)
+      undoManager.registerUndo(withTarget: self) { [weak self] _ in
+        self?.restoreFromUndo(next, redoTo: group, actionName: actionName)
+      }
+    }
+  }
+
+  // MARK: - Selection-aware structural edits
+
+  private func selectedNodes() -> [EditorNode] {
+    outline.selectedRowIndexes.compactMap { outline.item(atRow: $0) as? EditorNode }
+  }
+
+  private func select(node: EditorNode) {
+    let row = outline.row(forItem: node)
+    guard row >= 0 else { return }
+    outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+    outline.scrollRowToVisible(row)
+  }
+
+  private func expandAncestors(of node: EditorNode) {
+    var ancestor = node.parent
+    while let a = ancestor, a !== rootNode {
+      outline.expandItem(a)
+      ancestor = a.parent
+    }
+  }
+
+  private func deleteNodes(_ nodes: [EditorNode]) {
+    guard !nodes.isEmpty else { return }
+    var restoreParent: EditorNode?
+    var restoreIndex = 0
+    if let first = nodes.first, let parent = first.parent,
+      let idx = parent.children.firstIndex(where: { $0 === first })
+    {
+      restoreParent = parent
+      restoreIndex = idx
+    }
+    for node in nodes { node.deleteFromParent() }
+    outline.reloadData()
+    if let restoreParent, !restoreParent.children.isEmpty {
+      let target = restoreParent.children[min(restoreIndex, restoreParent.children.count - 1)]
+      expandAncestors(of: target)
+      select(node: target)
+    }
+    saveCurrentExpandedState()
+    propagateRootChange(actionName: "Delete")
+  }
+
+  private func duplicateNodes(_ nodes: [EditorNode]) {
+    guard !nodes.isEmpty else { return }
+    var copies: [EditorNode] = []
+    for node in nodes {
+      if let copy = node.duplicateInParent() { copies.append(copy) }
+    }
+    outline.reloadData()
+    if let first = copies.first {
+      expandAncestors(of: first)
+      select(node: first)
+    }
+    propagateRootChange(actionName: "Duplicate")
+  }
+
+  // MARK: - Context menu
+
+  fileprivate func makeContextMenu(for node: EditorNode) -> NSMenu? {
+    if !selectedNodes().contains(where: { $0 === node }) {
+      select(node: node)
+    }
+    let targets = selectedNodes()
+    let menu = NSMenu()
+    let count = targets.count
+    let dupItem = NSMenuItem(
+      title: count > 1 ? "Duplicate \(count) Items" : "Duplicate",
+      action: #selector(duplicateSelection(_:)), keyEquivalent: "")
+    dupItem.target = self
+    menu.addItem(dupItem)
+    let delItem = NSMenuItem(
+      title: count > 1 ? "Delete \(count) Items" : "Delete",
+      action: #selector(deleteSelection(_:)), keyEquivalent: "")
+    delItem.target = self
+    menu.addItem(delItem)
+    if node.isGroup {
+      menu.addItem(.separator())
+      let addActionItem = NSMenuItem(
+        title: "Add Action", action: #selector(addActionToGroup(_:)), keyEquivalent: "")
+      addActionItem.target = self
+      addActionItem.representedObject = node
+      menu.addItem(addActionItem)
+      let addGroupItem = NSMenuItem(
+        title: "Add Group", action: #selector(addGroupToGroup(_:)), keyEquivalent: "")
+      addGroupItem.target = self
+      addGroupItem.representedObject = node
+      menu.addItem(addGroupItem)
+      menu.addItem(.separator())
+      let expandItem = NSMenuItem(
+        title: "Expand Group", action: #selector(expandGroup(_:)), keyEquivalent: "")
+      expandItem.target = self
+      expandItem.representedObject = node
+      menu.addItem(expandItem)
+      let collapseItem = NSMenuItem(
+        title: "Collapse Group", action: #selector(collapseGroup(_:)), keyEquivalent: "")
+      collapseItem.target = self
+      collapseItem.representedObject = node
+      menu.addItem(collapseItem)
+    }
+    return menu
+  }
+
+  @objc private func duplicateSelection(_ sender: NSMenuItem) {
+    duplicateNodes(selectedNodes())
+  }
+
+  @objc private func deleteSelection(_ sender: NSMenuItem) {
+    deleteNodes(selectedNodes())
+  }
+
+  @objc private func addActionToGroup(_ sender: NSMenuItem) {
+    guard let group = sender.representedObject as? EditorNode, group.isGroup else { return }
+    group.children.append(
+      EditorNode.action(Action(key: "", type: .application, value: ""), parent: group))
+    outline.reloadData()
+    outline.expandItem(group)
+    saveCurrentExpandedState()
+    propagateRootChange(actionName: "Add Action")
+  }
+
+  @objc private func addGroupToGroup(_ sender: NSMenuItem) {
+    guard let group = sender.representedObject as? EditorNode, group.isGroup else { return }
+    group.children.append(EditorNode.group(Group(key: "", actions: []), parent: group))
+    outline.reloadData()
+    outline.expandItem(group)
+    saveCurrentExpandedState()
+    propagateRootChange(actionName: "Add Group")
+  }
+
+  @objc private func expandGroup(_ sender: NSMenuItem) {
+    guard let group = sender.representedObject as? EditorNode else { return }
+    outline.expandItem(group, expandChildren: true)
+    saveCurrentExpandedState()
+  }
+
+  @objc private func collapseGroup(_ sender: NSMenuItem) {
+    guard let group = sender.representedObject as? EditorNode else { return }
+    outline.collapseItem(group, collapseChildren: true)
+    saveCurrentExpandedState()
   }
 
   // MARK: Persisted expansion state
@@ -339,7 +511,7 @@ private class OutlineController: NSObject, NSOutlineViewDataSource, NSOutlineVie
   private func collectExpandedIDs() -> Set<UUID> {
     var set: Set<UUID> = []
     func walk(node: EditorNode) {
-      if node.isGroup && outline.isItemExpanded(node) { set.insert(node.id) }
+      if node.isGroup && outline.isItemExpanded(node) { set.insert(node.stableID) }
       for child in node.children { walk(node: child) }
     }
     walk(node: rootNode)
@@ -368,7 +540,7 @@ private class OutlineController: NSObject, NSOutlineViewDataSource, NSOutlineVie
 
   private func restoreExpandedByIDs(_ ids: Set<UUID>) {
     func walk(node: EditorNode) {
-      if ids.contains(node.id) { outline.expandItem(node, expandChildren: false) }
+      if ids.contains(node.stableID) { outline.expandItem(node, expandChildren: false) }
       for child in node.children { walk(node: child) }
     }
     walk(node: rootNode)
@@ -458,7 +630,7 @@ private class OutlineController: NSObject, NSOutlineViewDataSource, NSOutlineVie
     outline.reloadData()
     restoreExpandedByIDs(snapshotIDs)
     saveCurrentExpandedState()
-    propagateRootChange()
+    propagateRootChange(actionName: "Move")
     return true
   }
 
@@ -488,7 +660,7 @@ private class OutlineController: NSObject, NSOutlineViewDataSource, NSOutlineVie
     outline.reloadData()
     restoreExpandedByIDs(expansionIDs)
     saveCurrentExpandedState()
-    propagateRootChange()
+    propagateRootChange(actionName: "Sort")
   }
 
   private func keyString(for node: EditorNode) -> String {
@@ -496,6 +668,17 @@ private class OutlineController: NSObject, NSOutlineViewDataSource, NSOutlineVie
     case .action(let a): return a.key ?? ""
     case .group(let g): return g.key ?? ""
     }
+  }
+}
+
+private final class ConfigOutlineView: NSOutlineView {
+  var contextMenuProvider: ((EditorNode) -> NSMenu?)?
+
+  override func menu(for event: NSEvent) -> NSMenu? {
+    let point = convert(event.locationInWindow, from: nil)
+    let row = row(at: point)
+    guard row >= 0, let node = item(atRow: row) as? EditorNode else { return nil }
+    return contextMenuProvider?(node)
   }
 }
 
@@ -517,6 +700,17 @@ class EditorNode: NSObject {
   var kind: Kind
   weak var parent: EditorNode?
   var children: [EditorNode] = []
+
+  /// Identity carried by the wrapped model value. Unlike id, this survives
+  /// EditorNode.from(group:) rebuilds within a session because Action and
+  /// Group carry their uiid through edits. It does not survive relaunch
+  /// (uiids regenerate on decode), so persisted expansion uses index paths.
+  var stableID: UUID {
+    switch kind {
+    case .action(let a): return a.uiid
+    case .group(let g): return g.uiid
+    }
+  }
 
   var isGroup: Bool { if case .group = kind { return true } else { return false } }
 
@@ -579,14 +773,28 @@ class EditorNode: NSObject {
     if let idx = p.children.firstIndex(where: { $0 === self }) { p.children.remove(at: idx) }
   }
 
-  func duplicateInParent() {
-    guard let p = parent else { return }
+  @discardableResult
+  func duplicateInParent() -> EditorNode? {
+    guard let p = parent else { return nil }
     let copy = deepCopy(newParent: p)
-    if let idx = p.children.firstIndex(where: { $0 === self }) { p.children.insert(copy, at: idx) }
+    if let idx = p.children.firstIndex(where: { $0 === self }) {
+      p.children.insert(copy, at: idx + 1)
+      return copy
+    }
+    return nil
   }
 
   private func deepCopy(newParent: EditorNode?) -> EditorNode {
-    let copy = EditorNode(kind: kind, parent: newParent)
+    var copyKind = kind
+    switch copyKind {
+    case .action(var a):
+      a.uiid = UUID()
+      copyKind = .action(a)
+    case .group(var g):
+      g.uiid = UUID()
+      copyKind = .group(g)
+    }
+    let copy = EditorNode(kind: copyKind, parent: newParent)
     copy.children = children.map { $0.deepCopy(newParent: copy) }
     return copy
   }
