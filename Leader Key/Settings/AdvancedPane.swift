@@ -5,7 +5,7 @@ import Settings
 import SwiftUI
 
 struct AdvancedPane: View {
-  private let contentWidth = 640.0
+  private let contentWidth = 720.0
 
   @EnvironmentObject private var config: UserConfig
 
@@ -16,6 +16,24 @@ struct AdvancedPane: View {
   @Default(.reactivateBehavior) var reactivateBehavior
   @Default(.showAppIconsInCheatsheet) var showAppIconsInCheatsheet
   @Default(.screen) var screen
+
+  @Environment(\.undoManager) private var undoManager
+  @State private var showResetConfirm = false
+
+  private func changeDirectoryWithUndo(to newPath: String, actionName: String) {
+    let oldPath = configDir
+    guard config.changeDirectory(to: newPath) else { return }
+    registerDirectoryUndo(from: oldPath, to: newPath, actionName: actionName)
+  }
+
+  private func registerDirectoryUndo(from oldPath: String, to newPath: String, actionName: String) {
+    guard let undoManager else { return }
+    undoManager.setActionName(actionName)
+    undoManager.registerUndo(withTarget: config) { cfg in
+      _ = cfg.changeDirectory(to: oldPath)
+      registerDirectoryUndo(from: newPath, to: oldPath, actionName: actionName)
+    }
+  }
 
   var body: some View {
     Settings.Container(contentWidth: contentWidth) {
@@ -34,17 +52,17 @@ struct AdvancedPane: View {
             panel.canChooseFiles = false
             if panel.runModal() != .OK { return }
             guard let selectedPath = panel.url else { return }
-            config.changeDirectory(to: selectedPath.path)
+            changeDirectoryWithUndo(
+              to: selectedPath.path, actionName: "Change Config Directory")
           }
-          Button("Reveal") {
+          .help("Choose a different folder for config.json")
+
+          Button("Reveal in Finder") {
             NSWorkspace.shared.activateFileViewerSelecting([
               config.url
             ])
           }
-
-          Button("Reset") {
-            config.changeDirectory(to: UserConfig.defaultDirectory())
-          }
+          .help("Show config.json in Finder")
         }
       }
 
@@ -66,16 +84,16 @@ struct AdvancedPane: View {
             Text(
               "Group Actions: When the modifier key is held while pressing a group key, it runs all actions in that group and its sub-groups."
             )
-            .font(.callout)
-            .foregroundColor(.secondary)
+            .font(.caption)
+            .foregroundStyle(.secondary)
           }
 
           VStack(alignment: .leading, spacing: 8) {
             Text(
               "Sticky Mode: When the modifier key is held while triggering an action, Leader Key stays open after the action completes."
             )
-            .font(.callout)
-            .foregroundColor(.secondary)
+            .font(.caption)
+            .foregroundStyle(.secondary)
           }
         }
         .padding(.top, 2)
@@ -83,11 +101,11 @@ struct AdvancedPane: View {
 
       Settings.Section(title: "Cheatsheet", bottomDivider: true) {
         HStack(alignment: .firstTextBaseline) {
-          Picker("Show", selection: $autoOpenCheatsheet) {
+          Picker("Show cheatsheet", selection: $autoOpenCheatsheet) {
             Text("Always").tag(AutoOpenCheatsheetSetting.always)
             Text("After …").tag(AutoOpenCheatsheetSetting.delay)
             Text("Never").tag(AutoOpenCheatsheetSetting.never)
-          }.frame(width: 120)
+          }.frame(width: 170)
 
           if autoOpenCheatsheet == .delay {
             TextField(
@@ -103,12 +121,14 @@ struct AdvancedPane: View {
         Text(
           "The cheatsheet can always be manually shown by \"?\" when Leader Key is activated."
         )
+        .font(.caption)
+        .foregroundStyle(.secondary)
         .padding(.vertical, 2)
 
         Defaults.Toggle(
           "Show expanded groups in cheatsheet", key: .expandGroupsInCheatsheet)
         Defaults.Toggle(
-          "Show icons", key: .showAppIconsInCheatsheet)
+          "Show app icons in cheatsheet", key: .showAppIconsInCheatsheet)
         Defaults.Toggle(
           "Use favicons for URLs", key: .showFaviconsInCheatsheet
         ).padding(.leading, 20).disabled(!showAppIconsInCheatsheet)
@@ -131,7 +151,7 @@ struct AdvancedPane: View {
             Text("Do nothing").tag(ReactivateBehavior.nothing)
           }
           .labelsHidden()
-          .frame(width: 220)
+          .pickerStyle(.radioGroup)
         }
       }
 
@@ -153,7 +173,7 @@ struct AdvancedPane: View {
             "When enabled, other apps and scripts can trigger leaderkey://navigate and run configured actions."
           )
           .font(.caption)
-          .foregroundColor(.secondary)
+          .foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)
         }
         VStack(alignment: .leading, spacing: 4) {
@@ -163,8 +183,36 @@ struct AdvancedPane: View {
             "When enabled, letter keys are interpreted in US-English (QWERTY) regardless of your current keyboard layout."
           )
           .font(.caption)
-          .foregroundColor(.secondary)
+          .foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)
+        }
+      }
+
+      Settings.Section(title: "Reset") {
+        VStack(alignment: .leading, spacing: 8) {
+          Button("Reset Config Directory…", role: .destructive) {
+            showResetConfirm = true
+          }
+          .help("Move config.json back to the default folder")
+
+          Text(
+            "Leader Key will use the default folder for config.json again. The file in your current folder is left untouched."
+          )
+          .font(.caption)
+          .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+        }
+        .confirmationDialog(
+          "Reset Config Directory?", isPresented: $showResetConfirm,
+          titleVisibility: .visible
+        ) {
+          Button("Reset Config Directory", role: .destructive) {
+            changeDirectoryWithUndo(
+              to: UserConfig.defaultDirectory(), actionName: "Reset Config Directory")
+          }
+          Button("Cancel", role: .cancel) {}
+        } message: {
+          Text("Change the config folder back to \(UserConfig.defaultDirectory())?")
         }
       }
     }

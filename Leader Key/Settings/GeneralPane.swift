@@ -11,6 +11,39 @@ struct GeneralPane: View {
   @Default(.backgroundStyle) var backgroundStyle
   @Default(.glassTintColor) var glassTintColor
 
+  private func addAction() {
+    config.root.actions.append(.action(Action(key: "", type: .application, value: "")))
+  }
+
+  private func addGroup() {
+    config.root.actions.append(.group(Group(key: "", actions: [])))
+  }
+
+  @ViewBuilder private var emptyEditorState: some View {
+    if #available(macOS 14.0, *) {
+      VStack(spacing: 12) {
+        ContentUnavailableView(
+          "No Actions Yet", systemImage: "list.bullet",
+          description: Text("Add your first action to get started."))
+        Button("Add Action", action: addAction)
+      }
+      .background(Color(nsColor: .windowBackgroundColor))
+    } else {
+      VStack(spacing: 8) {
+        Image(systemName: "list.bullet")
+          .font(.system(size: 28))
+          .foregroundStyle(.secondary)
+        Text("No Actions Yet")
+          .font(.headline)
+        Text("Add your first action to get started.")
+          .foregroundStyle(.secondary)
+        Button("Add Action", action: addAction)
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(Color(nsColor: .windowBackgroundColor))
+    }
+  }
+
   var body: some View {
     Settings.Container(contentWidth: contentWidth) {
       Settings.Section(
@@ -26,6 +59,11 @@ struct GeneralPane: View {
                 .stroke(Color.primary, lineWidth: 1)
                 .opacity(0.1)
             )
+            .overlay {
+              if config.root.actions.isEmpty {
+                emptyEditorState
+              }
+            }
 
           if !config.validationErrors.isEmpty {
             ValidationWarningView(errors: config.validationErrors)
@@ -35,26 +73,25 @@ struct GeneralPane: View {
           HStack {
             // Left-aligned buttons
             HStack(spacing: 8) {
-              Button(action: {
-                config.root.actions.append(.action(Action(key: "", type: .application, value: "")))
-              }) {
+              Button(action: addAction) {
                 Image(systemName: "rays")
                 Text("Add Action")
               }
+              .help("Add a new action at the top level")
 
-              Button(action: {
-                config.root.actions.append(.group(Group(key: "", actions: [])))
-              }) {
+              Button(action: addGroup) {
                 Image(systemName: "folder")
                 Text("Add Group")
               }
+              .help("Add a new group at the top level")
 
               Divider()
                 .frame(height: 20)
 
-              Button("Read from file") {
+              Button("Reload Config") {
                 config.reloadFromFile()
               }
+              .help("Reload config.json from disk")
             }
 
             Spacer()
@@ -65,15 +102,17 @@ struct GeneralPane: View {
                 NotificationCenter.default.post(name: .lkExpandAll, object: nil)
               }) {
                 Image(systemName: "chevron.down")
-                Text("All")
+                Text("Expand All")
               }
+              .help("Expand all groups")
 
               Button(action: {
                 NotificationCenter.default.post(name: .lkCollapseAll, object: nil)
               }) {
                 Image(systemName: "chevron.right")
-                Text("All")
+                Text("Collapse All")
               }
+              .help("Collapse all groups")
 
               Button(action: {
                 NotificationCenter.default.post(name: .lkSortAZ, object: nil)
@@ -81,6 +120,7 @@ struct GeneralPane: View {
                 Image(systemName: "arrow.up.arrow.down")
                 Text("Sort")
               }
+              .help("Sort actions and groups by key, A to Z, recursively")
             }
           }
         }
@@ -94,12 +134,23 @@ struct GeneralPane: View {
         }
       }
 
+      Settings.Section(title: "Keyboard Shortcuts") {
+        VStack(alignment: .leading, spacing: 8) {
+          LabeledContent("Show cheatsheet") { Text("?") }
+          LabeledContent("Search cheatsheet") { Text("⌘F") }
+          LabeledContent("Choose result") { Text("↑ ↓") }
+          LabeledContent("Run selected item") { Text("Return") }
+          LabeledContent("Back to top level") { Text("⌫") }
+          LabeledContent("Close") { Text("Esc") }
+        }
+      }
+
       Settings.Section(title: "Theme") {
         Picker("Theme", selection: $theme) {
           ForEach(Theme.all, id: \.self) { value in
             Text(Theme.name(value)).tag(value)
           }
-        }.frame(maxWidth: 170).labelsHidden()
+        }.frame(width: 220).labelsHidden()
       }
 
       Settings.Section(title: "Material") {
@@ -115,7 +166,7 @@ struct GeneralPane: View {
             ForEach(BackgroundStyle.available, id: \.self) { value in
               Text(value.description).tag(value)
             }
-          }.frame(maxWidth: 170).labelsHidden()
+          }.frame(width: 220).labelsHidden()
 
           Text(
             "Applies to Mystery Box, Breadcrumbs, Mini, Cheater and the cheatsheet. For The Horde draws its own artwork, so it ignores this setting."
@@ -178,9 +229,13 @@ private struct ValidationWarningView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
-      Text(warningTitle)
-        .font(.callout)
-        .fontWeight(.semibold)
+      HStack(spacing: 6) {
+        Image(systemName: "exclamationmark.triangle.fill")
+          .foregroundStyle(Color(nsColor: .systemRed))
+        Text(warningTitle)
+          .font(.callout)
+          .fontWeight(.semibold)
+      }
 
       VStack(alignment: .leading, spacing: 2) {
         ForEach(Array(errors.prefix(maxVisibleErrors))) { error in
@@ -205,10 +260,10 @@ private struct ValidationWarningView: View {
     .background(Color(nsColor: .textBackgroundColor))
     .overlay(
       RoundedRectangle(cornerRadius: 8)
-        .stroke(Color.red.opacity(0.6), lineWidth: 1)
+        .stroke(Color(nsColor: .systemRed).opacity(0.6), lineWidth: 1)
     )
     .cornerRadius(8)
-    .foregroundColor(.red)
+    .foregroundStyle(.primary)
   }
 
   private var warningTitle: String {

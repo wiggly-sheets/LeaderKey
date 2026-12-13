@@ -29,7 +29,7 @@ class AppDelegate: NSObject, NSApplicationDelegate,
           AdvancedPane().environmentObject(self.config)
         }),
     ],
-    style: .segmentedControl,
+    style: .toolbarItems,
   )
 
   func applicationDidFinishLaunching(_: Notification) {
@@ -232,6 +232,10 @@ class AppDelegate: NSObject, NSApplicationDelegate,
     settingsWindowController.show(pane: pane)
     NSApp.activate(ignoringOtherApps: true)
     settingsWindowController.window?.delegate = self
+    // No control opens focused: pin first responder to the content view so
+    // no focus ring, cursor, or selected text shows when Settings opens.
+    settingsWindowController.window?.initialFirstResponder =
+      settingsWindowController.window?.contentView
   }
 
   // Revert to accessory when Settings window closes
