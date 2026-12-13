@@ -128,6 +128,26 @@ class AppDelegate: NSObject, NSApplicationDelegate,
     showSettings()
   }
 
+  @IBAction
+  func showKeyboardShortcutsMenuItemHandler(_: NSMenuItem) {
+    showSettings(pane: .general)
+  }
+
+  func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+    let menu = NSMenu()
+    let settingsItem = NSMenuItem(
+      title: "Settings…", action: #selector(settingsMenuItemActionHandler(_:)),
+      keyEquivalent: "")
+    settingsItem.target = self
+    menu.addItem(settingsItem)
+    menu.addItem(.separator())
+    menu.addItem(
+      NSMenuItem(
+        title: "Quit Leader Key", action: #selector(NSApplication.terminate(_:)),
+        keyEquivalent: ""))
+    return menu
+  }
+
   func show() {
     controller.show()
   }
@@ -206,10 +226,10 @@ class AppDelegate: NSObject, NSApplicationDelegate,
 
   // MARK: - Activation Policy: Only Settings Visibility Controls It
 
-  private func showSettings() {
+  private func showSettings(pane: SettingsPaneIdentifier? = nil) {
     // Behave like a normal app while Settings is open
     NSApp.setActivationPolicy(.regular)
-    settingsWindowController.show()
+    settingsWindowController.show(pane: pane)
     NSApp.activate(ignoringOtherApps: true)
     settingsWindowController.window?.delegate = self
   }

@@ -41,11 +41,17 @@ class MainWindow: PanelWindow {
   }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
-    if event.modifierFlags.contains(.command) {
-      controller.keyDown(with: event)
-      return true
+    guard event.modifierFlags.contains(.command) else { return false }
+    // Let standard Edit shortcuts reach the menu/text system (e.g. Undo in a
+    // text field) instead of treating them as leader-key actions.
+    let editShortcuts: Set<String> = ["z", "x", "c", "v", "a"]
+    if let chars = event.charactersIgnoringModifiers?.lowercased(),
+      chars.count == 1, editShortcuts.contains(chars)
+    {
+      return false
     }
-    return false
+    controller.keyDown(with: event)
+    return true
   }
 
   override func keyDown(with event: NSEvent) {

@@ -57,14 +57,14 @@ class StatusItem {
     menu.addItem(NSMenuItem.separator())
 
     let revealConfigItem = NSMenuItem(
-      title: "Show config in Finder", action: #selector(revealConfigFile),
+      title: "Show Config in Finder", action: #selector(revealConfigFile),
       keyEquivalent: ""
     )
     revealConfigItem.target = self
     menu.addItem(revealConfigItem)
 
     let reloadConfigItem = NSMenuItem(
-      title: "Reload config", action: #selector(reloadConfig), keyEquivalent: ""
+      title: "Reload Config", action: #selector(reloadConfig), keyEquivalent: ""
     )
     reloadConfigItem.target = self
     menu.addItem(reloadConfigItem)
