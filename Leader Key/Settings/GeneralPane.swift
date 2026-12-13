@@ -135,7 +135,6 @@ struct GeneralPane: View {
         }
 
         Section("Keyboard Shortcuts") {
-          // id anchor for Help > Keyboard Shortcuts scroll-to (below)
           VStack(alignment: .leading, spacing: 8) {
             LabeledContent("Show cheatsheet") { Text("?") }
             LabeledContent("Search cheatsheet") { Text("⌘F") }
@@ -144,6 +143,7 @@ struct GeneralPane: View {
             LabeledContent("Back to top level") { Text("⌫") }
             LabeledContent("Close") { Text("Esc") }
           }
+          .id("keyboardShortcutsSection")
         }
 
         Section("Theme") {
@@ -211,7 +211,6 @@ struct GeneralPane: View {
       }
       .formStyle(.grouped)
       .frame(width: 760, height: 640)
-      .id("keyboardShortcutsSection")
       .onReceive(NotificationCenter.default.publisher(for: .lkScrollToKeyboardShortcuts)) { _ in
         proxy.scrollTo("keyboardShortcutsSection", anchor: .top)
       }

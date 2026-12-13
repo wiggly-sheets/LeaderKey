@@ -144,8 +144,9 @@ private class OutlineController: NSObject, NSOutlineViewDataSource, NSOutlineVie
     if let last = lastRenderedRoot, last == root { return }
     // External change (reload, folder switch): any registered undo snapshot
     // now predates the current config. Applying it would silently overwrite
-    // the reloaded file, so drop the whole undo stack.
-    outline.window?.undoManager?.removeAllActions()
+    // the reloaded file, so drop this controller's undo entries only.
+    // Other targets (config directory changes, text fields) stay valid.
+    outline.window?.undoManager?.removeAllActions(withTarget: self)
     undoBaseline = root
     // Capture expansions by stable uiid (survives rebuilds this session)
     // and load persisted index paths (survive relaunch).
@@ -158,11 +159,10 @@ private class OutlineController: NSObject, NSOutlineViewDataSource, NSOutlineVie
     rootNode = EditorNode.from(group: root)
     outline.reloadData()
 
-    // IDs win when present: after an in-session move, a saved index path
-    // can name a different sibling. Paths are the cold-start fallback only.
-    if !expandedIDs.isEmpty {
-      restoreExpandedByIDs(expandedIDs)
-    } else {
+    // IDs win when they match: after an in-session move, a saved index path
+    // can name a different sibling. After a reload the decoded tree carries
+    // fresh uiids, so no ID matches and saved index paths take over.
+    if expandedIDs.isEmpty || restoreExpandedByIDs(expandedIDs) == 0 {
       restoreExpandedState(savedPaths)
     }
     if expandedIDs.isEmpty && savedPaths.isEmpty && !didApplyInitialExpansion {
@@ -327,7 +327,7 @@ private class OutlineController: NSObject, NSOutlineViewDataSource, NSOutlineVie
     // Stale snapshot (e.g. config reloaded underneath): abort instead of
     // overwriting the current config, and drop the rest of the stack.
     guard rootNode.toGroup() == expectedCurrent else {
-      outline.window?.undoManager?.removeAllActions()
+      outline.window?.undoManager?.removeAllActions(withTarget: self)
       return
     }
     let expanded = collectExpandedIDs()
@@ -588,12 +588,17 @@ private class OutlineController: NSObject, NSOutlineViewDataSource, NSOutlineVie
     }
   }
 
-  private func restoreExpandedByIDs(_ ids: Set<UUID>) {
+  @discardableResult private func restoreExpandedByIDs(_ ids: Set<UUID>) -> Int {
+    var matched = 0
     func walk(node: EditorNode) {
-      if ids.contains(node.stableID) { outline.expandItem(node, expandChildren: false) }
+      if ids.contains(node.stableID) {
+        matched += 1
+        outline.expandItem(node, expandChildren: false)
+      }
       for child in node.children { walk(node: child) }
     }
     walk(node: rootNode)
+    return matched
   }
 
   // MARK: NSOutlineViewDelegate expansion tracking
@@ -762,7 +767,9 @@ private final class ConfigOutlineView: NSOutlineView {
     // Delete (51) / forward delete (117) remove the selected rows. Text
     // fields inside cells receive these keys themselves while editing, so
     // this only fires when the outline itself has focus.
-    if event.keyCode == 51 || event.keyCode == 117 {
+    let plainDelete =
+      event.modifierFlags.intersection([.command, .control, .option]).isEmpty
+    if plainDelete && (event.keyCode == 51 || event.keyCode == 117) {
       deleteSelectionHandler?()
       return
     }
