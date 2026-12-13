@@ -16,7 +16,7 @@ enum Cheatsheet {
         .fontWeight(.bold)
         .padding(.vertical, 4)
         .frame(width: 24)
-        .background(.white.opacity(0.1))
+        .background(.primary.opacity(0.08))
         .clipShape(RoundedRectangle(cornerRadius: 5.0, style: .continuous))
     }
   }
@@ -30,9 +30,6 @@ enum Cheatsheet {
     var body: some SwiftUI.View {
       HStack {
         HStack {
-          ForEach(0..<indent, id: \.self) { _ in
-            Text("  ")
-          }
           KeyBadge(key: action.key ?? "●")
 
           if showIcons {
@@ -43,6 +40,7 @@ enum Cheatsheet {
             .lineLimit(1)
             .truncationMode(.middle)
         }
+        .padding(.leading, CGFloat(indent) * 16)
         Spacer()
         if showDetails {
           Text(action.value)
@@ -65,16 +63,13 @@ enum Cheatsheet {
     var body: some SwiftUI.View {
       VStack(alignment: .leading, spacing: 4) {
         HStack {
-          ForEach(0..<indent, id: \.self) { _ in
-            Text("  ")
-          }
           KeyBadge(key: group.key ?? "")
 
           if showIcons {
             actionIcon(item: ActionOrGroup.group(group), iconSize: iconSize)
           }
 
-          Image(systemName: "chevron.right")
+          Image(systemName: expand ? "chevron.down" : "chevron.right")
             .foregroundStyle(.secondary)
 
           Text(group.displayName)
@@ -87,6 +82,7 @@ enum Cheatsheet {
               .truncationMode(.middle)
           }
         }
+        .padding(.leading, CGFloat(indent) * 16)
         if expand {
           ForEach(Array(group.actions.enumerated()), id: \.offset) { _, item in
             switch item {
@@ -227,6 +223,10 @@ enum Cheatsheet {
                 .padding(.bottom, 8)
             }
 
+            if actions.isEmpty, userState.currentGroup == nil {
+              emptyActionsState
+            }
+
             ForEach(Array(actions.enumerated()), id: \.offset) { _, item in
               switch item {
               case .action(let action):
@@ -236,13 +236,21 @@ enum Cheatsheet {
               }
             }
           } else if results.isEmpty && !isDebouncing {
-            Text("No matches")
-              .foregroundStyle(.secondary)
-              .padding(.vertical, 8)
+            if #available(macOS 14.0, *) {
+              ContentUnavailableView.search(text: query)
+            } else {
+              Text("No matches for \"\(query)\"")
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 8)
+            }
           } else if isDebouncing && results.isEmpty {
             Color.clear
               .frame(height: lastContentHeight)
           } else {
+            Text(results.count == 1 ? "1 result" : "\(results.count) results")
+              .font(.caption)
+              .foregroundStyle(.secondary)
+
             ForEach(Array(results.enumerated()), id: \.element.id) { index, result in
               Cheatsheet.SearchResultRow(
                 result: result,
@@ -312,6 +320,23 @@ enum Cheatsheet {
       }
     }
 
+    @ViewBuilder private var emptyActionsState: some SwiftUI.View {
+      if #available(macOS 14.0, *) {
+        ContentUnavailableView(
+          "No Actions", systemImage: "list.bullet",
+          description: Text("Add shortcuts in Settings to see them here."))
+      } else {
+        VStack(spacing: 4) {
+          Text("No Actions")
+            .font(.headline)
+          Text("Add shortcuts in Settings to see them here.")
+            .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 16)
+      }
+    }
+
     private var searchHeader: some SwiftUI.View {
       HStack(spacing: 6) {
         Button {
@@ -340,7 +365,7 @@ enum Cheatsheet {
             .onExitCommand { handleEscape() }
             .padding(.vertical, 4)
             .padding(.horizontal, 6)
-            .background(.white.opacity(0.1))
+            .background(.primary.opacity(0.08))
             .clipShape(RoundedRectangle(cornerRadius: 5))
 
           if !query.isEmpty {
@@ -351,6 +376,8 @@ enum Cheatsheet {
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
+            .help("Clear search")
+            .accessibilityLabel("Clear search")
           }
         }
 
