@@ -131,6 +131,10 @@ class AppDelegate: NSObject, NSApplicationDelegate,
   @IBAction
   func showKeyboardShortcutsMenuItemHandler(_: NSMenuItem) {
     showSettings(pane: .general)
+    // Post after the pane appears so its observer is registered.
+    DispatchQueue.main.async {
+      NotificationCenter.default.post(name: .lkScrollToKeyboardShortcuts, object: nil)
+    }
   }
 
   func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {

@@ -42,11 +42,14 @@ class MainWindow: PanelWindow {
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     guard event.modifierFlags.contains(.command) else { return false }
-    // Let standard Edit shortcuts reach the menu/text system (e.g. Undo in a
-    // text field) instead of treating them as leader-key actions.
+    // Let standard Edit shortcuts reach the menu/text system only while a
+    // text control is editing (e.g. Undo in a text field). The overlay
+    // panel holds no editable text, so otherwise Cmd+Z/X/C/V/A must still
+    // fire leader-key bindings for those letters.
     let editShortcuts: Set<String> = ["z", "x", "c", "v", "a"]
     if let chars = event.charactersIgnoringModifiers?.lowercased(),
-      chars.count == 1, editShortcuts.contains(chars)
+      chars.count == 1, editShortcuts.contains(chars),
+      firstResponder is NSText
     {
       return false
     }

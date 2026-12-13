@@ -9,12 +9,15 @@ struct GeneralPane: View {
   @Default(.backgroundStyle) var backgroundStyle
   @Default(.glassTintColor) var glassTintColor
 
+  // Adds route through the editor (notifications) so they register Undo
+  // snapshots like every other structural edit; appending to config.root
+  // directly would bypass registration and be dropped by the next Undo.
   private func addAction() {
-    config.root.actions.append(.action(Action(key: "", type: .application, value: "")))
+    NotificationCenter.default.post(name: .lkAddAction, object: nil)
   }
 
   private func addGroup() {
-    config.root.actions.append(.group(Group(key: "", actions: [])))
+    NotificationCenter.default.post(name: .lkAddGroup, object: nil)
   }
 
   @ViewBuilder private var emptyEditorState: some View {
@@ -43,169 +46,176 @@ struct GeneralPane: View {
   }
 
   var body: some View {
-    Form {
-      Section("Config") {
-        VStack(alignment: .leading, spacing: 8) {
-          // AppKit-backed editor for maximum smoothness
-          ConfigOutlineEditorView(root: $config.root)
-            .frame(height: 500)
-            .overlay(
-              RoundedRectangle(cornerRadius: 12)
-                .inset(by: 1)
-                .stroke(Color.primary, lineWidth: 1)
-                .opacity(0.1)
-            )
-            .overlay {
-              if config.root.actions.isEmpty {
-                emptyEditorState
+    ScrollViewReader { proxy in
+      Form {
+        Section("Config") {
+          VStack(alignment: .leading, spacing: 8) {
+            // AppKit-backed editor for maximum smoothness
+            ConfigOutlineEditorView(root: $config.root)
+              .frame(height: 500)
+              .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                  .inset(by: 1)
+                  .stroke(Color.primary, lineWidth: 1)
+                  .opacity(0.1)
+              )
+              .overlay {
+                if config.root.actions.isEmpty {
+                  emptyEditorState
+                }
               }
+
+            if !config.validationErrors.isEmpty {
+              ValidationWarningView(errors: config.validationErrors)
+                .transition(.opacity)
             }
 
-          if !config.validationErrors.isEmpty {
-            ValidationWarningView(errors: config.validationErrors)
-              .transition(.opacity)
-          }
+            HStack {
+              // Left-aligned buttons
+              HStack(spacing: 8) {
+                Button(action: addAction) {
+                  Image(systemName: "rays")
+                  Text("Add Action")
+                }
+                .help("Add a new action at the top level")
 
-          HStack {
-            // Left-aligned buttons
-            HStack(spacing: 8) {
-              Button(action: addAction) {
-                Image(systemName: "rays")
-                Text("Add Action")
+                Button(action: addGroup) {
+                  Image(systemName: "folder")
+                  Text("Add Group")
+                }
+                .help("Add a new group at the top level")
+
+                Divider()
+                  .frame(height: 20)
+
+                Button("Reload Config") {
+                  config.reloadFromFile()
+                }
+                .help("Reload config.json from disk")
               }
-              .help("Add a new action at the top level")
 
-              Button(action: addGroup) {
-                Image(systemName: "folder")
-                Text("Add Group")
+              Spacer()
+
+              // Right-aligned buttons
+              HStack(spacing: 8) {
+                Button(action: {
+                  NotificationCenter.default.post(name: .lkExpandAll, object: nil)
+                }) {
+                  Image(systemName: "chevron.down")
+                  Text("Expand All")
+                }
+                .help("Expand all groups")
+
+                Button(action: {
+                  NotificationCenter.default.post(name: .lkCollapseAll, object: nil)
+                }) {
+                  Image(systemName: "chevron.right")
+                  Text("Collapse All")
+                }
+                .help("Collapse all groups")
+
+                Button(action: {
+                  NotificationCenter.default.post(name: .lkSortAZ, object: nil)
+                }) {
+                  Image(systemName: "arrow.up.arrow.down")
+                  Text("Sort")
+                }
+                .help("Sort actions and groups by key, A to Z, recursively")
               }
-              .help("Add a new group at the top level")
-
-              Divider()
-                .frame(height: 20)
-
-              Button("Reload Config") {
-                config.reloadFromFile()
-              }
-              .help("Reload config.json from disk")
-            }
-
-            Spacer()
-
-            // Right-aligned buttons
-            HStack(spacing: 8) {
-              Button(action: {
-                NotificationCenter.default.post(name: .lkExpandAll, object: nil)
-              }) {
-                Image(systemName: "chevron.down")
-                Text("Expand All")
-              }
-              .help("Expand all groups")
-
-              Button(action: {
-                NotificationCenter.default.post(name: .lkCollapseAll, object: nil)
-              }) {
-                Image(systemName: "chevron.right")
-                Text("Collapse All")
-              }
-              .help("Collapse all groups")
-
-              Button(action: {
-                NotificationCenter.default.post(name: .lkSortAZ, object: nil)
-              }) {
-                Image(systemName: "arrow.up.arrow.down")
-                Text("Sort")
-              }
-              .help("Sort actions and groups by key, A to Z, recursively")
             }
           }
         }
-      }
 
-      Section("Shortcut") {
-        VStack(alignment: .leading, spacing: 8) {
-          ShortcutRecorder(name: .activate)
-          Defaults.Toggle(
-            "Show hyper key as ✦", key: .showHyperKeySymbol)
-        }
-      }
-
-      Section("Keyboard Shortcuts") {
-        VStack(alignment: .leading, spacing: 8) {
-          LabeledContent("Show cheatsheet") { Text("?") }
-          LabeledContent("Search cheatsheet") { Text("⌘F") }
-          LabeledContent("Choose result") { Text("↑ ↓") }
-          LabeledContent("Run selected item") { Text("Return") }
-          LabeledContent("Back to top level") { Text("⌫") }
-          LabeledContent("Close") { Text("Esc") }
-        }
-      }
-
-      Section("Theme") {
-        Picker("Theme", selection: $theme) {
-          ForEach(Theme.all, id: \.self) { value in
-            Text(Theme.name(value)).tag(value)
+        Section("Shortcut") {
+          VStack(alignment: .leading, spacing: 8) {
+            ShortcutRecorder(name: .activate)
+            Defaults.Toggle(
+              "Show hyper key as ✦", key: .showHyperKeySymbol)
           }
-        }.frame(width: 220).labelsHidden()
-      }
+        }
 
-      Section("Material") {
-        VStack(alignment: .leading, spacing: 8) {
-          Picker(
-            "Material",
-            selection: Binding(
-              get: {
-                BackgroundStyle.available.contains(backgroundStyle) ? backgroundStyle : .classic
-              },
-              set: { backgroundStyle = $0 }))
-          {
-            ForEach(BackgroundStyle.available, id: \.self) { value in
-              Text(value.description).tag(value)
+        Section("Keyboard Shortcuts") {
+          // id anchor for Help > Keyboard Shortcuts scroll-to (below)
+          VStack(alignment: .leading, spacing: 8) {
+            LabeledContent("Show cheatsheet") { Text("?") }
+            LabeledContent("Search cheatsheet") { Text("⌘F") }
+            LabeledContent("Choose result") { Text("↑ ↓") }
+            LabeledContent("Run selected item") { Text("Return") }
+            LabeledContent("Back to top level") { Text("⌫") }
+            LabeledContent("Close") { Text("Esc") }
+          }
+        }
+
+        Section("Theme") {
+          Picker("Theme", selection: $theme) {
+            ForEach(Theme.all, id: \.self) { value in
+              Text(Theme.name(value)).tag(value)
             }
           }.frame(width: 220).labelsHidden()
-
-          Text(
-            "Applies to Mystery Box, Breadcrumbs, Mini, Cheater and the cheatsheet. For The Horde draws its own artwork, so it ignores this setting."
-          )
-          .font(.caption)
-          .foregroundStyle(.secondary)
         }
-      }
 
-      Section("Tint") {
-        VStack(alignment: .leading, spacing: 8) {
-          if backgroundStyle.resolved == .classic {
-            Text("Requires Liquid Glass")
-              .foregroundStyle(.secondary)
-          } else {
-            HStack(spacing: 8) {
-              ColorPicker(
-                "Tint color", selection: $glassTintColor, supportsOpacity: true
-              )
-              .labelsHidden()
-
-              // Stored value .clear is what ThemeBackground reads as "no tint".
-              Button("None") {
-                glassTintColor = .clear
+        Section("Material") {
+          VStack(alignment: .leading, spacing: 8) {
+            Picker(
+              "Material",
+              selection: Binding(
+                get: {
+                  BackgroundStyle.available.contains(backgroundStyle) ? backgroundStyle : .classic
+                },
+                set: { backgroundStyle = $0 }))
+            {
+              ForEach(BackgroundStyle.available, id: \.self) { value in
+                Text(value.description).tag(value)
               }
-              .buttonStyle(.link)
-            }
-          }
+            }.frame(width: 220).labelsHidden()
 
-          Text(
-            "Tints Mystery Box, Breadcrumbs, Mini, Cheater and the cheatsheet. For The Horde ignores tint."
-          )
-          .font(.caption)
-          .foregroundStyle(.secondary)
+            Text(
+              "Applies to Mystery Box, Breadcrumbs, Mini, Cheater and the cheatsheet. For The Horde draws its own artwork, so it ignores this setting."
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+          }
+        }
+
+        Section("Tint") {
+          VStack(alignment: .leading, spacing: 8) {
+            if backgroundStyle.resolved == .classic {
+              Text("Requires Liquid Glass")
+                .foregroundStyle(.secondary)
+            } else {
+              HStack(spacing: 8) {
+                ColorPicker(
+                  "Tint color", selection: $glassTintColor, supportsOpacity: true
+                )
+                .labelsHidden()
+
+                // Stored value .clear is what ThemeBackground reads as "no tint".
+                Button("None") {
+                  glassTintColor = .clear
+                }
+                .buttonStyle(.link)
+              }
+            }
+
+            Text(
+              "Tints Mystery Box, Breadcrumbs, Mini, Cheater and the cheatsheet. For The Horde ignores tint."
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+          }
+        }
+
+        Section("App") {
+          LaunchAtLogin.Toggle()
         }
       }
-
-      Section("App") {
-        LaunchAtLogin.Toggle()
+      .formStyle(.grouped)
+      .frame(width: 760, height: 640)
+      .id("keyboardShortcutsSection")
+      .onReceive(NotificationCenter.default.publisher(for: .lkScrollToKeyboardShortcuts)) { _ in
+        proxy.scrollTo("keyboardShortcutsSection", anchor: .top)
       }
     }
-    .formStyle(.grouped)
-    .frame(width: 760, height: 640)
   }
 }
 

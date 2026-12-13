@@ -92,6 +92,10 @@ private class OutlineController: NSObject, NSOutlineViewDataSource, NSOutlineVie
     outline.contextMenuProvider = { [weak self] node in
       self?.makeContextMenu(for: node)
     }
+    outline.deleteSelectionHandler = { [weak self] in
+      guard let self, !self.selectedNodes().isEmpty else { return }
+      self.deleteNodes(self.selectedNodes())
+    }
     outline.registerForDraggedTypes([dragType])
     outline.setDraggingSourceOperationMask(.move, forLocal: true)
 
@@ -113,6 +117,14 @@ private class OutlineController: NSObject, NSOutlineViewDataSource, NSOutlineVie
       nc.addObserver(forName: .lkSortAZ, object: nil, queue: .main) { [weak self] _ in
         self?.sortAll()
       })
+    observers.append(
+      nc.addObserver(forName: .lkAddAction, object: nil, queue: .main) { [weak self] _ in
+        self?.addTopLevelAction()
+      })
+    observers.append(
+      nc.addObserver(forName: .lkAddGroup, object: nil, queue: .main) { [weak self] _ in
+        self?.addTopLevelGroup()
+      })
   }
 
   deinit {
@@ -130,6 +142,10 @@ private class OutlineController: NSObject, NSOutlineViewDataSource, NSOutlineVie
     }
 
     if let last = lastRenderedRoot, last == root { return }
+    // External change (reload, folder switch): any registered undo snapshot
+    // now predates the current config. Applying it would silently overwrite
+    // the reloaded file, so drop the whole undo stack.
+    outline.window?.undoManager?.removeAllActions()
     undoBaseline = root
     // Capture expansions by stable uiid (survives rebuilds this session)
     // and load persisted index paths (survive relaunch).
@@ -142,8 +158,13 @@ private class OutlineController: NSObject, NSOutlineViewDataSource, NSOutlineVie
     rootNode = EditorNode.from(group: root)
     outline.reloadData()
 
-    restoreExpandedByIDs(expandedIDs)
-    restoreExpandedState(savedPaths)
+    // IDs win when present: after an in-session move, a saved index path
+    // can name a different sibling. Paths are the cold-start fallback only.
+    if !expandedIDs.isEmpty {
+      restoreExpandedByIDs(expandedIDs)
+    } else {
+      restoreExpandedState(savedPaths)
+    }
     if expandedIDs.isEmpty && savedPaths.isEmpty && !didApplyInitialExpansion {
       outline.expandItem(nil, expandChildren: true)
     }
@@ -232,16 +253,10 @@ private class OutlineController: NSObject, NSOutlineViewDataSource, NSOutlineVie
           self.propagateRootChange()
         },
         onDelete: { [weak self] in
-          guard let self = self else { return }
-          node.deleteFromParent()
-          outlineView.reloadData()
-          self.propagateRootChange()
+          self?.deleteNodes([node])
         },
         onDuplicate: { [weak self] in
-          guard let self = self else { return }
-          node.duplicateInParent()
-          outlineView.reloadData()
-          self.propagateRootChange()
+          self?.duplicateNodes([node])
         })
       return cell
     }
@@ -302,17 +317,28 @@ private class OutlineController: NSObject, NSOutlineViewDataSource, NSOutlineVie
     guard let undoManager = outline.window?.undoManager else { return }
     undoManager.setActionName(actionName)
     undoManager.registerUndo(withTarget: self) { [weak self] _ in
-      self?.restoreFromUndo(previous, redoTo: next, actionName: actionName)
+      self?.restoreFromUndo(previous, redoTo: next, expectedCurrent: next, actionName: actionName)
     }
   }
 
-  private func restoreFromUndo(_ group: Group, redoTo next: Group, actionName: String) {
+  private func restoreFromUndo(
+    _ group: Group, redoTo next: Group, expectedCurrent: Group, actionName: String
+  ) {
+    // Stale snapshot (e.g. config reloaded underneath): abort instead of
+    // overwriting the current config, and drop the rest of the stack.
+    guard rootNode.toGroup() == expectedCurrent else {
+      outline.window?.undoManager?.removeAllActions()
+      return
+    }
     let expanded = collectExpandedIDs()
     let paths = collectExpandedPaths()
     rootNode = EditorNode.from(group: group)
     outline.reloadData()
-    restoreExpandedByIDs(expanded)
-    restoreExpandedState(paths)
+    if !expanded.isEmpty {
+      restoreExpandedByIDs(expanded)
+    } else {
+      restoreExpandedState(paths)
+    }
     undoBaseline = group
     // The SwiftUI binding will call back into render; skip that pass.
     skipNextRender = true
@@ -321,9 +347,28 @@ private class OutlineController: NSObject, NSOutlineViewDataSource, NSOutlineVie
     if let undoManager = outline.window?.undoManager {
       undoManager.setActionName(actionName)
       undoManager.registerUndo(withTarget: self) { [weak self] _ in
-        self?.restoreFromUndo(next, redoTo: group, actionName: actionName)
+        self?.restoreFromUndo(next, redoTo: group, expectedCurrent: group, actionName: actionName)
       }
     }
+  }
+
+    private func addTopLevelAction() {
+    let node = EditorNode.action(
+      Action(key: "", type: .application, value: ""), parent: rootNode)
+    rootNode.children.append(node)
+    outline.reloadData()
+    expandAncestors(of: node)
+    select(node: node)
+    propagateRootChange(actionName: "Add Action")
+  }
+
+  private func addTopLevelGroup() {
+    let node = EditorNode.group(Group(key: "", actions: []), parent: rootNode)
+    rootNode.children.append(node)
+    outline.reloadData()
+    expandAncestors(of: node)
+    select(node: node)
+    propagateRootChange(actionName: "Add Group")
   }
 
   // MARK: - Selection-aware structural edits
@@ -349,20 +394,25 @@ private class OutlineController: NSObject, NSOutlineViewDataSource, NSOutlineVie
 
   private func deleteNodes(_ nodes: [EditorNode]) {
     guard !nodes.isEmpty else { return }
-    var restoreParent: EditorNode?
-    var restoreIndex = 0
-    if let first = nodes.first, let parent = first.parent,
-      let idx = parent.children.firstIndex(where: { $0 === first })
-    {
-      restoreParent = parent
-      restoreIndex = idx
+    // Capture a restore candidate per deleted node, in order: the first
+    // parent that still has children after deletion supplies the new
+    // selection (the first node's parent may end up empty).
+    var candidates: [(parent: EditorNode, index: Int)] = []
+    for node in nodes {
+      if let parent = node.parent,
+        let idx = parent.children.firstIndex(where: { $0 === node })
+      {
+        candidates.append((parent, idx))
+      }
     }
     for node in nodes { node.deleteFromParent() }
     outline.reloadData()
-    if let restoreParent, !restoreParent.children.isEmpty {
-      let target = restoreParent.children[min(restoreIndex, restoreParent.children.count - 1)]
+    for candidate in candidates where !candidate.parent.children.isEmpty {
+      let target =
+        candidate.parent.children[min(candidate.index, candidate.parent.children.count - 1)]
       expandAncestors(of: target)
       select(node: target)
+      break
     }
     saveCurrentExpandedState()
     propagateRootChange(actionName: "Delete")
@@ -578,9 +628,36 @@ private class OutlineController: NSObject, NSOutlineViewDataSource, NSOutlineVie
   func outlineView(
     _ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex: Int
   ) -> Bool {
-    guard let str = info.draggingPasteboard.string(forType: dragType),
-      let dragged = findNode(by: str)
+    // One pasteboard item per dragged row; collect them all so a
+    // multi-selection drag moves every selected node, not just the first.
+    guard
+      let draggedNodes = info.draggingPasteboard.pasteboardItems?
+        .compactMap({ $0.string(forType: dragType) })
+        .compactMap({ findNode(by: $0) }),
+      !draggedNodes.isEmpty
     else { return false }
+    let draggedSet = Set(draggedNodes.map { ObjectIdentifier($0) })
+    // Drop nodes already covered by a dragged ancestor.
+    func hasDraggedAncestor(_ node: EditorNode) -> Bool {
+      var ancestor = node.parent
+      while let a = ancestor {
+        if draggedSet.contains(ObjectIdentifier(a)) { return true }
+        ancestor = a.parent
+      }
+      return false
+    }
+    var ordered = draggedNodes.filter { !hasDraggedAncestor($0) }
+    // Document order (preorder) so insertion indices stay predictable.
+    var documentIndex: [ObjectIdentifier: Int] = [:]
+    func walkDoc(_ node: EditorNode) {
+      documentIndex[ObjectIdentifier(node)] = documentIndex.count
+      for child in node.children { walkDoc(child) }
+    }
+    walkDoc(rootNode)
+    ordered.sort {
+      (documentIndex[ObjectIdentifier($0)] ?? 0) < (documentIndex[ObjectIdentifier($1)] ?? 0)
+    }
+    guard !ordered.isEmpty else { return false }
 
     // Normalize drop target: drop into groups; otherwise drop next to the leaf within its parent
     var targetParent: EditorNode
@@ -606,26 +683,32 @@ private class OutlineController: NSObject, NSOutlineViewDataSource, NSOutlineVie
     // Snapshot expansion state
     let snapshotIDs = collectExpandedIDs()
 
-    // Remove from old parent
-    guard let oldParent = dragged.parent,
-      let oldIndex = oldParent.children.firstIndex(where: { $0 === dragged })
-    else { return false }
-
     // Prevent moving a node into its own descendant
     var ancestor: EditorNode? = targetParent
     while let a = ancestor {
-      if a === dragged { return false }
+      if draggedSet.contains(ObjectIdentifier(a)) { return false }
       ancestor = a.parent
     }
-    oldParent.children.remove(at: oldIndex)
 
-    // Adjust index if moving within same parent and removing an earlier index
-    if oldParent === targetParent && oldIndex < insertIndex { insertIndex -= 1 }
+    // Adjust index for dragged siblings already before the insertion point
+    // in the target parent (indices captured pre-removal).
+    var sameParentBefore = 0
+    for node in ordered {
+      if let p = node.parent, p === targetParent,
+        let idx = p.children.firstIndex(where: { $0 === node }), idx < insertIndex
+      {
+        sameParentBefore += 1
+      }
+    }
+    insertIndex -= sameParentBefore
 
-    // Insert at target
-    dragged.parent = targetParent
+    for node in ordered { node.deleteFromParent() }
+
     insertIndex = max(0, min(targetParent.children.count, insertIndex))
-    targetParent.children.insert(dragged, at: insertIndex)
+    for (offset, node) in ordered.enumerated() {
+      node.parent = targetParent
+      targetParent.children.insert(node, at: min(insertIndex + offset, targetParent.children.count))
+    }
 
     outline.reloadData()
     restoreExpandedByIDs(snapshotIDs)
@@ -673,6 +756,19 @@ private class OutlineController: NSObject, NSOutlineViewDataSource, NSOutlineVie
 
 private final class ConfigOutlineView: NSOutlineView {
   var contextMenuProvider: ((EditorNode) -> NSMenu?)?
+  var deleteSelectionHandler: (() -> Void)?
+
+  override func keyDown(with event: NSEvent) {
+    // Delete (51) / forward delete (117) remove the selected rows. Text
+    // fields inside cells receive these keys themselves while editing, so
+    // this only fires when the outline itself has focus.
+    if event.keyCode == 51 || event.keyCode == 117 {
+      deleteSelectionHandler?()
+      return
+    }
+    super.keyDown(with: event)
+  }
+
 
   override func menu(for event: NSEvent) -> NSMenu? {
     let point = convert(event.locationInWindow, from: nil)
@@ -804,4 +900,7 @@ extension Notification.Name {
   static let lkExpandAll = Notification.Name("LKExpandAll")
   static let lkCollapseAll = Notification.Name("LKCollapseAll")
   static let lkSortAZ = Notification.Name("LKSortAZ")
+  static let lkAddAction = Notification.Name("LKAddAction")
+  static let lkAddGroup = Notification.Name("LKAddGroup")
+  static let lkScrollToKeyboardShortcuts = Notification.Name("LKScrollToKeyboardShortcuts")
 }

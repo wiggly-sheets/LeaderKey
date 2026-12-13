@@ -20,15 +20,18 @@ struct AdvancedPane: View {
 
   private func changeDirectoryWithUndo(to newPath: String, actionName: String) {
     let oldPath = configDir
+    guard oldPath != newPath else { return }
     guard config.changeDirectory(to: newPath) else { return }
     registerDirectoryUndo(from: oldPath, to: newPath, actionName: actionName)
   }
 
   private func registerDirectoryUndo(from oldPath: String, to newPath: String, actionName: String) {
-    guard let undoManager else { return }
+    guard oldPath != newPath, let undoManager else { return }
     undoManager.setActionName(actionName)
     undoManager.registerUndo(withTarget: config) { cfg in
-      _ = cfg.changeDirectory(to: oldPath)
+      // Only register the inverse (redo) when the undo actually succeeded;
+      // a failed directory change must not leave a bogus redo entry.
+      guard cfg.changeDirectory(to: oldPath) else { return }
       registerDirectoryUndo(from: newPath, to: oldPath, actionName: actionName)
     }
   }

@@ -223,7 +223,7 @@ enum Cheatsheet {
                 .padding(.bottom, 8)
             }
 
-            if actions.isEmpty, userState.currentGroup == nil {
+            if actions.isEmpty {
               emptyActionsState
             }
 
