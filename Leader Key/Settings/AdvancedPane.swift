@@ -1,11 +1,9 @@
 import Defaults
 import KeyboardShortcuts
 import LaunchAtLogin
-import Settings
 import SwiftUI
 
 struct AdvancedPane: View {
-  private let contentWidth = 720.0
 
   @EnvironmentObject private var config: UserConfig
 
@@ -36,11 +34,8 @@ struct AdvancedPane: View {
   }
 
   var body: some View {
-    Settings.Container(contentWidth: contentWidth) {
-      Settings.Section(
-        title: "Config directory",
-        bottomDivider: true
-      ) {
+    Form {
+      Section("Config directory") {
         HStack {
           Text(configDir).lineLimit(1).truncationMode(.middle)
         }
@@ -66,9 +61,7 @@ struct AdvancedPane: View {
         }
       }
 
-      Settings.Section(
-        title: "Modifier Keys", bottomDivider: true
-      ) {
+      Section("Modifier Keys") {
         VStack(alignment: .leading, spacing: 16) {
           HStack {
             Picker("", selection: $modifierKeyConfiguration) {
@@ -99,7 +92,7 @@ struct AdvancedPane: View {
         .padding(.top, 2)
       }
 
-      Settings.Section(title: "Cheatsheet", bottomDivider: true) {
+      Section("Cheatsheet") {
         HStack(alignment: .firstTextBaseline) {
           Picker("Show cheatsheet", selection: $autoOpenCheatsheet) {
             Text("Always").tag(AutoOpenCheatsheetSetting.always)
@@ -137,7 +130,7 @@ struct AdvancedPane: View {
 
       }
 
-      Settings.Section(title: "Activation", bottomDivider: true) {
+      Section("Activation") {
         VStack(alignment: .leading) {
           Text(
             "Pressing the global shortcut key while Leader Key is active should …"
@@ -155,7 +148,7 @@ struct AdvancedPane: View {
         }
       }
 
-      Settings.Section(title: "Show Leader Key on", bottomDivider: true) {
+      Section("Show Leader Key on") {
         Picker("", selection: $screen) {
           Text("Screen containing mouse").tag(Screen.mouse)
           Text("Primary screen").tag(Screen.primary)
@@ -164,7 +157,7 @@ struct AdvancedPane: View {
         .labelsHidden()
         .frame(width: 220)
       }
-      Settings.Section(title: "Other") {
+      Section("Other") {
         Defaults.Toggle("Show Leader Key in menubar", key: .showMenuBarIcon)
         VStack(alignment: .leading, spacing: 4) {
           Defaults.Toggle(
@@ -188,7 +181,7 @@ struct AdvancedPane: View {
         }
       }
 
-      Settings.Section(title: "Reset") {
+      Section("Reset") {
         VStack(alignment: .leading, spacing: 8) {
           Button("Reset Config Directory…", role: .destructive) {
             showResetConfirm = true
@@ -216,6 +209,8 @@ struct AdvancedPane: View {
         }
       }
     }
+    .formStyle(.grouped)
+    .frame(width: 760, height: 640)
   }
 }
 

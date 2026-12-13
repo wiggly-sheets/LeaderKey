@@ -346,6 +346,7 @@ enum Cheatsheet {
         }
         .buttonStyle(.plain)
         .help("Search cheatsheet (⌘F)")
+        .accessibilityLabel("Search cheatsheet")
 
         if isSearchActive {
           TextField("Search", text: $query)

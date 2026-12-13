@@ -422,3 +422,24 @@ final class UserConfigTests: XCTestCase {
     self.wait(for: [expectation], timeout: 1.0)
   }
 }
+
+final class EditorNodeDuplicationTests: XCTestCase {
+  func testDuplicateLandsAfterOriginalWithFreshStableID() {
+    let parent = EditorNode.group(
+      Group(
+        key: nil,
+        actions: [.action(Action(key: "a", type: .url, value: "https://example.com"))]),
+      parent: nil)
+    let original = parent.children[0]
+
+    guard let copy = original.duplicateInParent() else {
+      XCTFail("duplicateInParent returned nil")
+      return
+    }
+
+    XCTAssertEqual(parent.children.count, 2)
+    XCTAssertTrue(parent.children[0] === original)
+    XCTAssertTrue(parent.children[1] === copy)
+    XCTAssertNotEqual(original.stableID, copy.stableID)
+  }
+}

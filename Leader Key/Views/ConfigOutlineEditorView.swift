@@ -724,20 +724,20 @@ class EditorNode: NSObject {
     EditorNode(kind: .action(a), parent: parent)
   }
   static func group(_ g: Group, parent: EditorNode? = nil) -> EditorNode {
-    EditorNode(kind: .group(g), parent: parent)
-  }
-
-  static func from(group: Group, parent: EditorNode? = nil) -> EditorNode {
-    let node = EditorNode.group(group, parent: parent)
-    node.children = group.actions.map { child in
+    let node = EditorNode(kind: .group(g), parent: parent)
+    node.children = g.actions.map { child in
       switch child {
       case .action(let a):
         return EditorNode.action(a, parent: node)
-      case .group(let g):
-        return from(group: g, parent: node)
+      case .group(let childGroup):
+        return from(group: childGroup, parent: node)
       }
     }
     return node
+  }
+
+  static func from(group sourceGroup: Group, parent: EditorNode? = nil) -> EditorNode {
+    group(sourceGroup, parent: parent)
   }
 
   func toGroup() -> Group {

@@ -34,6 +34,8 @@ class StatusItem {
 
     if let menubarButton = item.button {
       menubarButton.image = NSImage(named: NSImage.Name("StatusItem"))
+      menubarButton.setAccessibilityLabel("Leader Key")
+      menubarButton.toolTip = "Leader Key"
     }
 
     let menu = NSMenu()

@@ -1,10 +1,8 @@
 import Defaults
 import LaunchAtLogin
-import Settings
 import SwiftUI
 
 struct GeneralPane: View {
-  private let contentWidth = 720.0
   @EnvironmentObject private var config: UserConfig
   @Default(.configDir) var configDir
   @Default(.theme) var theme
@@ -45,10 +43,8 @@ struct GeneralPane: View {
   }
 
   var body: some View {
-    Settings.Container(contentWidth: contentWidth) {
-      Settings.Section(
-        title: "Config", bottomDivider: true, verticalAlignment: .top
-      ) {
+    Form {
+      Section("Config") {
         VStack(alignment: .leading, spacing: 8) {
           // AppKit-backed editor for maximum smoothness
           ConfigOutlineEditorView(root: $config.root)
@@ -126,7 +122,7 @@ struct GeneralPane: View {
         }
       }
 
-      Settings.Section(title: "Shortcut") {
+      Section("Shortcut") {
         VStack(alignment: .leading, spacing: 8) {
           ShortcutRecorder(name: .activate)
           Defaults.Toggle(
@@ -134,7 +130,7 @@ struct GeneralPane: View {
         }
       }
 
-      Settings.Section(title: "Keyboard Shortcuts") {
+      Section("Keyboard Shortcuts") {
         VStack(alignment: .leading, spacing: 8) {
           LabeledContent("Show cheatsheet") { Text("?") }
           LabeledContent("Search cheatsheet") { Text("⌘F") }
@@ -145,7 +141,7 @@ struct GeneralPane: View {
         }
       }
 
-      Settings.Section(title: "Theme") {
+      Section("Theme") {
         Picker("Theme", selection: $theme) {
           ForEach(Theme.all, id: \.self) { value in
             Text(Theme.name(value)).tag(value)
@@ -153,7 +149,7 @@ struct GeneralPane: View {
         }.frame(width: 220).labelsHidden()
       }
 
-      Settings.Section(title: "Material") {
+      Section("Material") {
         VStack(alignment: .leading, spacing: 8) {
           Picker(
             "Material",
@@ -176,7 +172,7 @@ struct GeneralPane: View {
         }
       }
 
-      Settings.Section(title: "Tint") {
+      Section("Tint") {
         VStack(alignment: .leading, spacing: 8) {
           if backgroundStyle.resolved == .classic {
             Text("Requires Liquid Glass")
@@ -204,10 +200,12 @@ struct GeneralPane: View {
         }
       }
 
-      Settings.Section(title: "App") {
+      Section("App") {
         LaunchAtLogin.Toggle()
       }
     }
+    .formStyle(.grouped)
+    .frame(width: 760, height: 640)
   }
 }
 
