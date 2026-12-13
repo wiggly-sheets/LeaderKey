@@ -38,7 +38,7 @@ enum ForTheHorde {
 
       NSAnimationContext.runAnimationGroup(
         { context in
-          context.duration = ForTheHorde.rotationDuration
+          context.duration = NSWorkspace.shared.reduceMotionEnabled ? 0 : ForTheHorde.rotationDuration
           context.timingFunction = CAMediaTimingFunction(name: .easeOut)
           animator().alphaValue = 1.0
         },
@@ -54,7 +54,7 @@ enum ForTheHorde {
       // Custom fade out animation to match the show animation
       NSAnimationContext.runAnimationGroup(
         { context in
-          context.duration = ForTheHorde.rotationDuration
+          context.duration = NSWorkspace.shared.reduceMotionEnabled ? 0 : ForTheHorde.rotationDuration
           context.timingFunction = CAMediaTimingFunction(name: .easeIn)
           animator().alphaValue = 0.0
         },
@@ -80,6 +80,7 @@ enum ForTheHorde {
   }
 
   struct MainView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var userState: UserState
     @EnvironmentObject var animationState: AnimationState
     @State private var bgRotation: Double = -15
@@ -104,7 +105,10 @@ enum ForTheHorde {
           .fontDesign(.rounded)
           .fontWeight(.semibold)
           .font(.system(size: 28, weight: .semibold, design: .rounded))
+          // Fixed gold is this theme's identity over its own artwork (documented
+          // deviation in docs/DESIGN.md); the shadow keeps it legible on bright art.
           .foregroundColor(Color(red: 1, green: 0.769, blue: 0))
+          .shadow(color: .black.opacity(0.45), radius: 2, x: 0, y: 1)
 
         if userState.isShowingRefreshState {
           text.pulsate()
@@ -116,7 +120,11 @@ enum ForTheHorde {
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
       .scaleEffect(scale)
       .onChange(of: animationState.isShowing) { newValue in
-        if newValue {
+        if reduceMotion {
+          bgRotation = newValue ? 0 : 15
+          fgRotation = newValue ? 0 : -15
+          scale = newValue ? 1.0 : 0.95
+        } else if newValue {
           // Animate rotations and scale to 100% when showing
           withAnimation(.easeOut(duration: ForTheHorde.rotationDuration)) {
             bgRotation = 0
@@ -133,10 +141,23 @@ enum ForTheHorde {
         }
       }
       .onAppear {
-        bgRotation = -15
-        fgRotation = 15
-        scale = 0.95
+        if reduceMotion {
+          bgRotation = 0
+          fgRotation = 0
+          scale = 1.0
+        } else {
+          bgRotation = -15
+          fgRotation = 15
+          scale = 0.95
+        }
       }
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(accessibilityText)
+    }
+
+    private var accessibilityText: String {
+      let names = userState.navigationPath.map(\.displayName)
+      return names.isEmpty ? "Leader Key" : names.joined(separator: " › ")
     }
   }
 }

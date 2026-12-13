@@ -88,7 +88,7 @@ enum Breadcrumbs {
             text
           }
         } else {
-          ScrollView(.horizontal, showsIndicators: false) {
+          ScrollView(.horizontal) {
             HStack(spacing: 4) {
               ForEach(0..<breadcrumbPath.count, id: \.self) { index in
                 if index > 0 {
@@ -118,6 +118,8 @@ enum Breadcrumbs {
       .background(
         ThemeBackground()
       )
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(breadcrumbPath.isEmpty ? "Leader Key" : breadcrumbPath.joined(separator: " › "))
     }
   }
 }

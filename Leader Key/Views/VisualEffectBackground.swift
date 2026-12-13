@@ -54,7 +54,15 @@ private struct GlassBackground: View {
   var body: some View {
     if #available(macOS 26.0, *) {
       let glass = (style == .glassClear ? Glass.clear : Glass.regular).tint(tint)
-      Color.clear.glassEffect(glass, in: shape)
+      if style == .glassClear {
+        // Clear glass over bright content needs a dark dim layer behind the text
+        // to stay legible (mac-design glass rules). Black here is the scrim
+        // exception, not chrome color.
+        Color.clear.glassEffect(glass, in: shape)
+          .background(shape.fill(Color.black.opacity(0.35)))
+      } else {
+        Color.clear.glassEffect(glass, in: shape)
+      }
     } else {
       VisualEffectView(material: .hudWindow, blendingMode: .behindWindow)
     }

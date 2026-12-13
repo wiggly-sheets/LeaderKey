@@ -29,7 +29,7 @@ struct KeyButton: View {
                 .stroke(borderColor, lineWidth: 1)
             )
         )
-        .foregroundColor(text.isEmpty ? .gray : .primary)
+        .foregroundStyle(text.isEmpty ? .secondary : .primary)
     }
     .buttonStyle(PlainButtonStyle())
     .background(
@@ -39,9 +39,9 @@ struct KeyButton: View {
 
   private var backgroundColor: Color {
     if isListening {
-      return Color.blue.opacity(0.3)
+      return Color.accentColor.opacity(0.25)
     } else if validationError != nil {
-      return Color.red.opacity(0.1)
+      return Color(nsColor: .systemRed).opacity(0.1)
     } else {
       return Color(.controlBackgroundColor)
     }
@@ -51,9 +51,9 @@ struct KeyButton: View {
     if isListening {
       return Color.clear
     } else if validationError != nil {
-      return Color.red
+      return Color(nsColor: .systemRed)
     } else {
-      return Color.gray.opacity(0.5)
+      return Color(nsColor: .separatorColor)
     }
   }
 }

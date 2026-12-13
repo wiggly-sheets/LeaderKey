@@ -31,6 +31,10 @@ extension NSWindow {
     distance: CGFloat = 50, duration: TimeInterval = 0.125,
     callback: (() -> Void)? = nil
   ) {
+    if NSWorkspace.shared.reduceMotionEnabled {
+      fadeIn(duration: 0, callback: callback)
+      return
+    }
     let toFrame = frame
     let fromFrame = NSRect(
       x: toFrame.minX, y: toFrame.minY - distance, width: toFrame.width,
@@ -52,6 +56,10 @@ extension NSWindow {
     distance: CGFloat = 50, duration: TimeInterval = 0.125,
     callback: (() -> Void)? = nil
   ) {
+    if NSWorkspace.shared.reduceMotionEnabled {
+      fadeOut(duration: 0, callback: callback)
+      return
+    }
     let fromFrame = frame
     let toFrame = NSRect(
       x: fromFrame.minX, y: fromFrame.minY - distance, width: fromFrame.width,
@@ -70,6 +78,19 @@ extension NSWindow {
   }
 
   func shake() {
+    if NSWorkspace.shared.reduceMotionEnabled {
+      // No positional motion under Reduce Motion; a brief dim still gives feedback.
+      NSAnimationContext.runAnimationGroup { context in
+        context.duration = 0.08
+        animator().alphaValue = 0.7
+      } completionHandler: {
+        NSAnimationContext.runAnimationGroup { context in
+          context.duration = 0.08
+          self.animator().alphaValue = 1
+        }
+      }
+      return
+    }
     let numberOfShakes = 3
     let durationOfShake = 0.4
     let vigourOfShake = 0.03

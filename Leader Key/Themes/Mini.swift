@@ -64,6 +64,13 @@ enum Mini {
       .background(
         ThemeBackground()
       )
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(accessibilityText)
+    }
+
+    private var accessibilityText: String {
+      let names = userState.navigationPath.map(\.displayName)
+      return names.isEmpty ? "Leader Key" : names.joined(separator: " › ")
     }
   }
 }

@@ -9,6 +9,7 @@ import Foundation
 import SwiftUI
 
 public struct Pulsate: ViewModifier {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State var scale: Bool = true
 
   static let singleDurationS = 0.15
@@ -22,12 +23,19 @@ public struct Pulsate: ViewModifier {
   }
 
   public func body(content: Content) -> some View {
-    content.onAppear {
-      withAnimation(Animation.easeInOut(duration: duration).repeatForever(autoreverses: true)) {
-        scale.toggle()
+    content
+      .onAppear { startPulsing() }
+      .onChange(of: reduceMotion) { reduce in
+        if !reduce { startPulsing() }
       }
+      .scaleEffect(reduceMotion ? 1 : (scale ? 1 : targetScale))
+  }
+
+  private func startPulsing() {
+    guard !reduceMotion else { return }
+    withAnimation(Animation.easeInOut(duration: duration).repeatForever(autoreverses: true)) {
+      scale.toggle()
     }
-    .scaleEffect(scale ? 1 : targetScale)
   }
 }
 
