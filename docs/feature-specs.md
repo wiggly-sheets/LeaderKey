@@ -17,10 +17,10 @@ The fork also added optional `✦` display for hyper key shortcuts in `bb95a6a`.
 
 Global constraints:
 
-- Deployment target stays macOS 14.4; glass-only APIs require availability guards.
+- Deployment target stays macOS 13.0; glass-only APIs require availability guards.
 - Config remains JSON in `config.json`; new fields must be optional and backward compatible.
 - Do not add dependencies unless a spec states the need.
-- Tests use the existing `Leader KeyTests` target and TestPlan.
+- Tests use the existing `Leader KeyTests` target (run with `make test`).
 - New UI follows current Settings and cheatsheet patterns.
 
 ---

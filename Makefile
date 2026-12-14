@@ -59,7 +59,7 @@ help:
 		'  The build is Swift Package Manager only; there is no Xcode project.' \
 		'  `swift build` compiles the binary and the Makefile assembles the bundle' \
 		'  by hand: ibtool compiles the storyboard, actool compiles the asset' \
-		'  catalogs, and the bundle is signed ad-hoc with the hardened runtime.' \
+		'  catalogs, and the bundle is signed ad-hoc (no hardened runtime, matching the pre-SPM build).' \
 		'  Open Package.swift in Xcode if you want an IDE.' \
 		'  `make app VERSION=1.2.3` stamps that version into the bundle Info.plist.'
 

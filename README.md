@@ -100,7 +100,7 @@ with `shasum -a 256 -c checksums.txt`.
 
 This fork is ad-hoc signed and not notarized, so macOS may block the first launch. If that happens,
 open it through System Settings > Privacy & Security or right-click the app and choose Open. Release
-builds require macOS 14.4 or later.
+builds require macOS 13.0 or later.
 
 ### Build from source
 
