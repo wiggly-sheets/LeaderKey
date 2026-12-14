@@ -1,7 +1,7 @@
 import KeyboardShortcuts
 import XCTest
 
-@testable import Leader_Key
+@testable import LeaderKey
 
 final class ConfigValidatorTests: XCTestCase {
 

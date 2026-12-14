@@ -1,13 +1,13 @@
 {
-  "originHash" : "0597849d16e0795742f8b3b83d02ba1d06a661436935ab914aca1b7cec1d3f14",
+  "originHash" : "1b245afd2719802463988dee636003788bdd5bd504132e3beffcedb54846ba92",
   "pins" : [
     {
       "identity" : "defaults",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/sindresorhus/Defaults",
       "state" : {
-        "revision" : "9a1675508a69eea31ec12f7902c004a6449e6dd1",
-        "version" : "9.0.5"
+        "revision" : "00a7465a0668a87fa159e779b9d80f1f9652357e",
+        "version" : "9.0.9"
       }
     },
     {
@@ -24,8 +24,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/onevcat/Kingfisher.git",
       "state" : {
-        "revision" : "2015fda791daa72c8058619545a593bf8c1dd59f",
-        "version" : "8.5.0"
+        "revision" : "46e639b1ad2e1ae04ed546aded9193994bc33eae",
+        "version" : "8.17.1"
       }
     },
     {
@@ -42,8 +42,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/sindresorhus/Settings",
       "state" : {
-        "revision" : "879ea83a7bbc6dbebf62bed8c547f090146372a6",
-        "version" : "3.1.1"
+        "revision" : "f41475771f65379ca10852c95119a7f53f0de5a5",
+        "version" : "3.1.2"
       }
     },
     {
@@ -51,17 +51,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/swiftlang/swift-syntax",
       "state" : {
-        "revision" : "4799286537280063c85a32f09884cfbca301b1a1",
-        "version" : "602.0.0"
-      }
-    },
-    {
-      "identity" : "swiftformatplugins",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/StarLard/SwiftFormatPlugins.git",
-      "state" : {
-        "revision" : "8b7fe1b899d82e1abbe4a88d7593645e06669467",
-        "version" : "1.1.1"
+        "revision" : "050f1a346fbbac0ca2cfb15a95274f7bd1cf0ccf",
+        "version" : "604.0.0"
       }
     },
     {

@@ -11,11 +11,11 @@ endorsed by, or supported by the upstream project or its author.
 
 Do not build or run the app unless the user asks.
 
-- Build and run: `xcodebuild -scheme "Leader Key" -configuration Debug build`
-- Run all tests: `xcodebuild -scheme "Leader Key" -testPlan "TestPlan" test`
-- Run single test: `xcodebuild -scheme "Leader Key" -testPlan "TestPlan" -only-testing:Leader KeyTests/UserConfigTests/testInitializesWithDefaults test`
+- Build: `make build`
+- Run all tests: `make test` (or `swift test`)
+- Run single test: `swift test --filter UserConfigTests.testInitializesWithDefaults`
 - Release builds are one bundle per architecture, built by `.github/workflows/release.yml` on a
-  `v*` tag: `ARCHS=arm64` and `ARCHS=x86_64` with `ONLY_ACTIVE_ARCH=NO`, ad-hoc signed, then packed
+  `v*` tag via `make app-arm` / `make app-intel`, ad-hoc signed, then packed
   into separate disk images
 - Bump version: `bin/bump`
 - Create release: `bin/release`

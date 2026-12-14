@@ -1,7 +1,7 @@
 import KeyboardShortcuts
 import XCTest
 
-@testable import Leader_Key
+@testable import LeaderKey
 
 @MainActor
 final class ShortcutDisplayTests: XCTestCase {

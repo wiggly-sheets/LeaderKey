@@ -107,14 +107,14 @@ builds require macOS 14.4 or later.
 ```sh
 git clone https://github.com/wiggly-sheets/LeaderKey.git
 cd LeaderKey
-xcodebuild -scheme "Leader Key" -configuration Release -derivedDataPath build -skipPackagePluginValidation build
-cp -R "build/Build/Products/Release/Leader Key.app" /Applications/
+make app
+cp -R "build/LeaderKey-arm64.app" "/Applications/Leader Key.app"
 open "/Applications/Leader Key.app"
 ```
 
-Requires macOS 14.4 or later and Xcode. Local builds do not use the upstream signing setup.
+Requires macOS 13 or later and Xcode command-line tools. Local builds do not use the upstream signing setup.
 
-The Xcode project is generated from `project.yml` with [XcodeGen](https://github.com/yonaskolb/XcodeGen); the generated project is committed. Run `make project` after editing the spec. Version values live in `project.yml` — `bin/bump` still updates the generated project via `agvtool`, so update the spec in the same change or a regeneration will revert the bump.
+The build is Swift Package Manager only; there is no Xcode project. Open `Package.swift` in Xcode if you want an IDE. `make test` runs the test suite and `make verify` checks the built bundles. Version values live in `Leader Key/Support/Info.plist`; `bin/bump` updates `CFBundleVersion` there.
 
 ### Post-install setup
 

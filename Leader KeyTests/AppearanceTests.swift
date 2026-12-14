@@ -2,7 +2,7 @@ import Defaults
 import SwiftUI
 import XCTest
 
-@testable import Leader_Key
+@testable import LeaderKey
 
 final class AppearanceTests: XCTestCase {
   func testGlassTintColorDefaultsToClear() {

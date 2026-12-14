@@ -5,7 +5,7 @@ BUILD="$((BUILD + 0))"
 
 echo "${BUILD}"
 
-agvtool new-version -all ${BUILD}
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD}" "Leader Key/Support/Info.plist"
 
 echo "Resolving package dependencies"
-xcodebuild -resolvePackageDependencies
+swift package resolve

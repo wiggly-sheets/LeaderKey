@@ -2,7 +2,7 @@ import Combine
 import Defaults
 import XCTest
 
-@testable import Leader_Key
+@testable import LeaderKey
 
 class KeyboardLayoutTests: XCTestCase {
   var controller: Controller!

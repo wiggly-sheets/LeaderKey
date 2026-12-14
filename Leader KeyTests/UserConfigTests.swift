@@ -1,7 +1,7 @@
 import Defaults
 import XCTest
 
-@testable import Leader_Key
+@testable import LeaderKey
 
 class TestAlertManager: AlertHandler {
   var shownAlerts: [(style: NSAlert.Style, message: String)] = []

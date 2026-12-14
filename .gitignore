@@ -3,3 +3,4 @@ Updates/*
 default.profraw
 build/
 buildServer.json
+.build/
