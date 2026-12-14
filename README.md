@@ -134,7 +134,7 @@ to Applications and choose **Replace** when asked.
 ## Tests
 
 ```sh
-xcodebuild -scheme "Leader Key" -testPlan "TestPlan" test
+make test
 ```
 
 ## Why Leader Key?

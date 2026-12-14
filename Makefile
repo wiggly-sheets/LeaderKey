@@ -97,7 +97,7 @@ define assemble_app
 		--platform macosx --minimum-deployment-target 13.0 --target-device mac \
 		--app-icon AppIcon --include-all-app-icons > /dev/null
 	@rm -f "$(2)/Contents/Resources/actool-partial.plist"
-	@codesign --force --sign - --options runtime --entitlements "$(ROOT)/Leader Key/Leader_Key.entitlements" "$(2)"
+	@codesign --force --sign - --entitlements "$(ROOT)/Leader Key/Leader_Key.entitlements" "$(2)"
 	@echo "Built $(2)"
 endef
 

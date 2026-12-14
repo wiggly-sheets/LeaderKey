@@ -61,7 +61,7 @@ jobs:
           set -euo pipefail
           for arch in arm64 x86_64; do
             app="$RUNNER_TEMP/export-$arch/Leader Key.app"
-            codesign --force --deep --sign - "$app"
+            codesign --force --deep --sign - --entitlements "Leader Key/Leader_Key.entitlements" "$app"
             codesign --verify --deep --strict --verbose=2 "$app"
           done
 
