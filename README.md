@@ -114,6 +114,8 @@ open "/Applications/Leader Key.app"
 
 Requires macOS 14.4 or later and Xcode. Local builds do not use the upstream signing setup.
 
+The Xcode project is generated from `project.yml` with [XcodeGen](https://github.com/yonaskolb/XcodeGen); the generated project is committed. Run `make project` after editing the spec. Version values live in `project.yml` — `bin/bump` still updates the generated project via `agvtool`, so update the spec in the same change or a regeneration will revert the bump.
+
 ### Post-install setup
 
 - Open the settings menu from the menu bar icon.

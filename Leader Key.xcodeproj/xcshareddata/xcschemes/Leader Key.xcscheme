@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Scheme
-   LastUpgradeVersion = "2600"
+   LastUpgradeVersion = "1600"
    version = "1.7">
    <BuildAction
       parallelizeBuildables = "YES"
       buildImplicitDependencies = "YES"
-      buildArchitectures = "Automatic">
+      buildArchitectures = "Automatic"
+      runPostActionsOnFailure = "NO">
       <BuildActionEntries>
          <BuildActionEntry
             buildForTesting = "YES"
@@ -15,7 +16,7 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "427C17E62BD311B400955B98"
+               BlueprintIdentifier = "1AE477CFF7C9CE34381795E6"
                BuildableName = "Leader Key.app"
                BlueprintName = "Leader Key"
                ReferencedContainer = "container:Leader Key.xcodeproj">
@@ -27,40 +28,38 @@
       buildConfiguration = "Debug"
       selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
       selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
-      shouldUseLaunchSchemeArgsEnv = "YES">
+      shouldUseLaunchSchemeArgsEnv = "YES"
+      onlyGenerateCoverageForSpecifiedTargets = "NO">
       <TestPlans>
          <TestPlanReference
-            reference = "container:Leader Key.xctestplan">
-         </TestPlanReference>
-         <TestPlanReference
-            reference = "container:Leader Key/Support/TestPlan.xctestplan"
-            default = "YES">
+            default = "YES"
+            reference = "container:Leader Key/Support/TestPlan.xctestplan">
          </TestPlanReference>
       </TestPlans>
+      <MacroExpansion>
+         <BuildableReference
+            BuildableIdentifier = "primary"
+            BlueprintIdentifier = "1AE477CFF7C9CE34381795E6"
+            BuildableName = "Leader Key.app"
+            BlueprintName = "Leader Key"
+            ReferencedContainer = "container:Leader Key.xcodeproj">
+         </BuildableReference>
+      </MacroExpansion>
       <Testables>
          <TestableReference
             skipped = "NO"
-            parallelizable = "YES">
+            parallelizable = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "427C17F72BD311B500955B98"
+               BlueprintIdentifier = "F9A9DEF199294857097E2D5E"
                BuildableName = "Leader KeyTests.xctest"
                BlueprintName = "Leader KeyTests"
                ReferencedContainer = "container:Leader Key.xcodeproj">
             </BuildableReference>
          </TestableReference>
-         <TestableReference
-            skipped = "NO"
-            parallelizable = "YES">
-            <BuildableReference
-               BuildableIdentifier = "primary"
-               BlueprintIdentifier = "427C18012BD311B500955B98"
-               BuildableName = "Leader KeyUITests.xctest"
-               BlueprintName = "Leader KeyUITests"
-               ReferencedContainer = "container:Leader Key.xcodeproj">
-            </BuildableReference>
-         </TestableReference>
       </Testables>
+      <CommandLineArguments>
+      </CommandLineArguments>
    </TestAction>
    <LaunchAction
       buildConfiguration = "Debug"
@@ -76,12 +75,14 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "427C17E62BD311B400955B98"
+            BlueprintIdentifier = "1AE477CFF7C9CE34381795E6"
             BuildableName = "Leader Key.app"
             BlueprintName = "Leader Key"
             ReferencedContainer = "container:Leader Key.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
+      <CommandLineArguments>
+      </CommandLineArguments>
    </LaunchAction>
    <ProfileAction
       buildConfiguration = "Release"
@@ -93,12 +94,14 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "427C17E62BD311B400955B98"
+            BlueprintIdentifier = "1AE477CFF7C9CE34381795E6"
             BuildableName = "Leader Key.app"
             BlueprintName = "Leader Key"
             ReferencedContainer = "container:Leader Key.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
+      <CommandLineArguments>
+      </CommandLineArguments>
    </ProfileAction>
    <AnalyzeAction
       buildConfiguration = "Debug">
