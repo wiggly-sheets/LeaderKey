@@ -16,7 +16,7 @@ APP_INTEL   := $(BUILD_DIR)/LeaderKey-$(ARCH_INTEL).app
 # BUNDLES=build/LeaderKey-arm64.app on the command line.
 BUNDLES     ?= $(APP_ARM) $(APP_INTEL)
 HOST_ARCH   := $(shell uname -m)
-INSTALL_DIR ?= $(HOME)/Applications
+INSTALL_DIR ?= /Applications
 INSTALL_APP := $(INSTALL_DIR)/$(APP_NAME).app
 
 # The release version comes from the command line: `make app VERSION=1.2.3`.
@@ -51,7 +51,7 @@ help:
 		'                       and LeaderKey-x86_64.app.' \
 		'  app-arm              Build the Apple silicon bundle only.' \
 		'  app-intel            Build the Intel bundle only.' \
-		'  install              Copy the bundle of this machine into ~/Applications.' \
+		'  install              Copy the bundle of this machine into /Applications.' \
 		'  run                  Install the bundle and launch it.' \
 		'  clean                Remove build/ and .build/.' \
 		'' \
@@ -153,7 +153,7 @@ verify:
 		echo "Verified $$bundle."; \
 	done
 
-## install — copy the bundle of this machine into ~/Applications
+## install — copy the bundle of this machine into /Applications
 
 install: $(HOST_APP_TARGET)
 	@if [ -z "$(strip $(HOST_BUNDLE))" ]; then \
