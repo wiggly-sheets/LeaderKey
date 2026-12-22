@@ -23,6 +23,12 @@ INSTALL_APP := $(INSTALL_DIR)/$(APP_NAME).app
 # A local build without it keeps the version stamped in Support/Info.plist.
 VERSION ?=
 
+# A disk image carries the version when one is given.
+RELEASE_DIR := release
+DMG_TAG  := $(if $(strip $(VERSION)),-$(strip $(VERSION)),)
+DMG_ARM  := $(RELEASE_DIR)/LeaderKey$(DMG_TAG)-arm64.dmg
+DMG_INTEL := $(RELEASE_DIR)/LeaderKey$(DMG_TAG)-x86_64.dmg
+
 # install and run touch the slice of the machine that runs them.
 ifeq ($(HOST_ARCH),$(ARCH_ARM))
 HOST_BUNDLE     := $(APP_ARM)
@@ -32,7 +38,7 @@ HOST_BUNDLE     := $(APP_INTEL)
 HOST_APP_TARGET := app-intel
 endif
 
-.PHONY: help build test verify app app-arm app-intel install run clean
+.PHONY: help build test verify app app-arm app-intel install run clean dmg dmg-arm dmg-intel release-artifacts release-notes release
 
 .DEFAULT_GOAL := help
 
@@ -44,16 +50,20 @@ help:
 		'' \
 		'  help                 List every target (default).' \
 		'  build                Build the app with SwiftPM.' \
-		'  test                 Run the test suite.' \
+		'  test                 Run the changelog check and the SwiftPM test suite.' \
 		'  verify               Check both bundles, the architecture, the version' \
 		'                       and the signature.' \
+		'  dmg                  Build both disk images into release/.' \
+		'  release-artifacts    Build both disk images and release/checksums.txt.' \
+		'  release-notes VERSION=x.y.z  Print the changelog section of a version.' \
+		'  release VERSION=x.y.z  Bump the changelog, test, build, verify, commit and tag.' \
 		'  app                  Build both ad-hoc signed bundles into build/: LeaderKey-arm64.app' \
 		'                       and LeaderKey-x86_64.app.' \
 		'  app-arm              Build the Apple silicon bundle only.' \
 		'  app-intel            Build the Intel bundle only.' \
 		'  install              Copy the bundle of this machine into /Applications.' \
 		'  run                  Install the bundle and launch it.' \
-		'  clean                Remove build/ and .build/.' \
+		'  clean                Remove build/, .build/ and release/.' \
 		'' \
 		'Notes' \
 		'  The build is Swift Package Manager only; there is no Xcode project.' \
@@ -75,6 +85,7 @@ build:
 ## test — the test suite
 
 test:
+	./scripts/changelog.sh check
 	swift test
 
 # $(1) architecture, $(2) destination bundle. The SwiftPM product is named
@@ -170,8 +181,73 @@ install: $(HOST_APP_TARGET)
 run: install
 	open "$(INSTALL_APP)"
 
+## dmg — the two disk images the release publishes
+
+dmg: dmg-arm dmg-intel
+
+dmg-arm: app-arm
+	@rm -rf "$(BUILD_DIR)/dmg-stage-arm64"
+	@mkdir -p "$(BUILD_DIR)/dmg-stage-arm64" "$(RELEASE_DIR)"
+	@ditto "$(APP_ARM)" "$(BUILD_DIR)/dmg-stage-arm64/Leader Key.app"
+	create-dmg \
+		--volname "Leader Key" \
+		--window-pos 200 120 \
+		--window-size 540 380 \
+		--icon-size 128 \
+		--icon "Leader Key.app" 150 190 \
+		--hide-extension "Leader Key.app" \
+		--app-drop-link 390 190 \
+		--no-internet-enable \
+		"$(DMG_ARM)" "$(BUILD_DIR)/dmg-stage-arm64"
+	@rm -rf "$(BUILD_DIR)/dmg-stage-arm64"
+	@echo "Created $(DMG_ARM)"
+
+dmg-intel: app-intel
+	@rm -rf "$(BUILD_DIR)/dmg-stage-intel"
+	@mkdir -p "$(BUILD_DIR)/dmg-stage-intel" "$(RELEASE_DIR)"
+	@ditto "$(APP_INTEL)" "$(BUILD_DIR)/dmg-stage-intel/Leader Key.app"
+	create-dmg \
+		--volname "Leader Key" \
+		--window-pos 200 120 \
+		--window-size 540 380 \
+		--icon-size 128 \
+		--icon "Leader Key.app" 150 190 \
+		--hide-extension "Leader Key.app" \
+		--app-drop-link 390 190 \
+		--no-internet-enable \
+		"$(DMG_INTEL)" "$(BUILD_DIR)/dmg-stage-intel"
+	@rm -rf "$(BUILD_DIR)/dmg-stage-intel"
+	@echo "Created $(DMG_INTEL)"
+
+## release-artifacts — the disk images and the checksum file the release publishes
+
+release-artifacts: dmg
+	@cd "$(RELEASE_DIR)" && rm -f checksums.txt
+	@cd "$(RELEASE_DIR)" && shasum -a 256 "$(notdir $(DMG_ARM))" "$(notdir $(DMG_INTEL))" > checksums.txt
+	@cd "$(RELEASE_DIR)" && shasum -a 256 -c checksums.txt
+	@echo "$(RELEASE_DIR)/checksums.txt:"
+	@cat "$(RELEASE_DIR)/checksums.txt"
+
+## release-notes — print the changelog section of a version
+
+release-notes:
+	@if [ -z "$(strip $(VERSION))" ]; then \
+		echo "error: make release-notes needs a version, for example: make release-notes VERSION=1.2.3"; \
+		exit 1; \
+	fi
+	@./scripts/changelog.sh notes "$(VERSION)"
+
+## release — bump, test, build, verify, commit and tag, without pushing
+
+release:
+	@if [ -z "$(strip $(VERSION))" ]; then \
+		echo "error: make release needs a version, for example: make release VERSION=1.2.3"; \
+		exit 1; \
+	fi
+	@APP_NAME="Leader Key" ./scripts/release.sh "$(VERSION)"
+
 ## clean — remove the build output
 
 clean:
-	rm -rf "$(BUILD_DIR)" .build
-	@echo "Removed $(BUILD_DIR)/ and .build/."
+	rm -rf "$(BUILD_DIR)" .build $(RELEASE_DIR)
+	@echo "Removed $(BUILD_DIR)/, .build/ and $(RELEASE_DIR)/."
